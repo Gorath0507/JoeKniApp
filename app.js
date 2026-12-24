@@ -475,6 +475,18 @@
       </tr>
     `);
 
+    if (isSingle) {
+      const allGamesTotal = totalsList.reduce((sum, t) => sum + t.grandTotal, 0);
+      rows.push(`
+        <tr class="all-games-total-row">
+          <td class="col-category">Gesamtsumme aller Spiele</td>
+          <td colspan="${columns.length}">
+            <div class="summary-val">${allGamesTotal} Punkte</div>
+          </td>
+        </tr>
+      `);
+    }
+
     scorecardBody.innerHTML = rows.join("");
   }
 

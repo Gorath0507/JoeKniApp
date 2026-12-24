@@ -1585,3 +1585,15 @@ td.is-active-col .score-cell-btn:hover {
 .btn-toggle.is-on .toggle-switch::after {
   transform: translateX(13px);
 }
+
+.all-games-total-row td {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+  font-size: 1.06rem;
+}
+
+.all-games-total-row td.col-category {
+  background: var(--accent-hover) !important;
+  color: #ffffff !important;
+}
