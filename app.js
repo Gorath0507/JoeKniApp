@@ -61,6 +61,7 @@
       activePlayerIndex: 0,
       activeGameIndex: 0,
       lastInputMode: "dice",
+      enableExtraKniffel: true,
       gameStarted: false
     };
   }
@@ -105,6 +106,9 @@
         parsed.activeGameIndex >= SINGLE_GAME_COUNT
       ) {
         parsed.activeGameIndex = 0;
+      }
+      if (typeof parsed.enableExtraKniffel !== "boolean") {
+        parsed.enableExtraKniffel = true;
       }
       if (typeof parsed.gameStarted !== "boolean") {
         parsed.gameStarted =
@@ -191,6 +195,7 @@
     let filledCount = 0;
 
     for (const cat of CATEGORIES) {
+      if (cat.id === "extra_kniffel" && !state.enableExtraKniffel) continue;
       const val = player.scores[cat.id];
       if (typeof val === "number") {
         if (!cat.optional) filledCount++;
@@ -367,6 +372,12 @@
       : `Runde ${currentRound} / ${STANDARD_CATEGORIES.length}`;
     playerCountBadgeEl.textContent = String(state.players.length);
 
+    const btnToggleExtra = document.getElementById("btn-toggle-extra");
+    if (btnToggleExtra) {
+      btnToggleExtra.classList.toggle("is-on", state.enableExtraKniffel);
+      btnToggleExtra.setAttribute("aria-pressed", String(state.enableExtraKniffel));
+    }
+
     // Winner banner
     if (allFinished) {
       winnerBanner.classList.remove("hidden");
@@ -447,6 +458,7 @@
     rows.push(`<tr class="section-row"><td colspan="${columns.length + 1}">Unterer Teil</td></tr>`);
 
     for (const cat of CATEGORIES.filter((c) => c.section === "lower")) {
+      if (cat.id === "extra_kniffel" && !state.enableExtraKniffel) continue;
       rows.push(renderCategoryRow(cat));
     }
 
@@ -2071,6 +2083,15 @@
   render();
   if (!state.gameStarted) {
     openSetupModal(false);
+  }
+
+  const btnToggleExtraEl = document.getElementById("btn-toggle-extra");
+  if (btnToggleExtraEl) {
+    btnToggleExtraEl.addEventListener("click", () => {
+      state.enableExtraKniffel = !state.enableExtraKniffel;
+      saveState();
+      render();
+    });
   }
 
   // Register Service Worker for PWA installability & offline support
