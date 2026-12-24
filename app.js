@@ -1078,12 +1078,528 @@
   document.getElementById("btn-new-game").addEventListener("click", startNewGame);
   document.getElementById("btn-play-again").addEventListener("click", startNewGame);
 
+  // KI-Berater (3-Roll Assistant with Gemini API)
+  const GEMINI_KEY_STORAGE = "joekniapp_gemini_key";
+  const GEMINI_MODEL_STORAGE = "joekniapp_gemini_model";
+
+  const aiModal = document.getElementById("ai-modal");
+  const aiPlayerTag = document.getElementById("ai-player-tag");
+  const aiSettingsPanel = document.getElementById("ai-settings-panel");
+  const aiKeyStatus = document.getElementById("ai-key-status");
+  const aiApiKeyInput = document.getElementById("ai-api-key-input");
+  const aiModelSelect = document.getElementById("ai-model-select");
+  const aiRollStepper = document.getElementById("ai-roll-stepper");
+  const aiDiceFilledCount = document.getElementById("ai-dice-filled-count");
+  const aiSelectedDiceRow = document.getElementById("ai-selected-dice-row");
+  const aiDicePalette = document.getElementById("ai-dice-palette");
+  const btnAiAnalyze = document.getElementById("btn-ai-analyze");
+  const aiAdviceBox = document.getElementById("ai-advice-box");
+  const aiAdviceLoading = document.getElementById("ai-advice-loading");
+  const aiAdviceContent = document.getElementById("ai-advice-content");
+  const aiSourceBadge = document.getElementById("ai-source-badge");
+  const aiTargetHint = document.getElementById("ai-target-hint");
+  const aiAdviceReason = document.getElementById("ai-advice-reason");
+  const aiKeepSection = document.getElementById("ai-keep-section");
+  const aiKeepChips = document.getElementById("ai-keep-chips");
+  const btnAiNextRoll = document.getElementById("btn-ai-next-roll");
+  const btnAiFinishEarly = document.getElementById("btn-ai-finish-early");
+  const aiEntrySection = document.getElementById("ai-entry-section");
+  const aiEntryOptions = document.getElementById("ai-entry-options");
+
+  let aiRoll = 1; // 1 | 2 | 3
+  let aiDice = [];
+  let aiKeepMask = [false, false, false, false, false];
+  let aiForceEntry = false;
+  let aiTargetColIndex = 0;
+
+  function getGeminiApiKey() {
+    try {
+      return localStorage.getItem(GEMINI_KEY_STORAGE) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function getGeminiModel() {
+    try {
+      return localStorage.getItem(GEMINI_MODEL_STORAGE) || "gemini-2.5-flash";
+    } catch {
+      return "gemini-2.5-flash";
+    }
+  }
+
+  function refreshAiKeyStatus() {
+    const key = getGeminiApiKey();
+    aiApiKeyInput.value = key;
+    aiModelSelect.value = getGeminiModel();
+    if (key) {
+      aiKeyStatus.textContent = "API-Key gespeichert ✓";
+      aiKeyStatus.classList.add("is-saved");
+    } else {
+      aiKeyStatus.textContent = "Kein Key (lokale Basis-Empfehlung aktiv)";
+      aiKeyStatus.classList.remove("is-saved");
+    }
+  }
+
+  function openAiModal() {
+    const columns = getColumns();
+    let colIdx = getActiveColumnIndex();
+    if (getPlayerTotals(columns[colIdx]).filledCount === CATEGORIES.length) {
+      const nextOpen = columns.findIndex((c) => getPlayerTotals(c).filledCount < CATEGORIES.length);
+      if (nextOpen === -1) {
+        window.alert("Alle Felder sind bereits ausgefüllt!");
+        return;
+      }
+      colIdx = nextOpen;
+    }
+
+    aiTargetColIndex = colIdx;
+    const col = columns[colIdx];
+    aiPlayerTag.textContent =
+      state.gameMode === "single" ? `${state.players[0].name} · ${col.name}` : col.name;
+
+    aiRoll = 1;
+    aiDice = [];
+    aiKeepMask = [false, false, false, false, false];
+    aiForceEntry = false;
+
+    refreshAiKeyStatus();
+    aiAdviceBox.classList.add("hidden");
+    renderAiDiceAndStepper();
+    aiModal.classList.remove("hidden");
+  }
+
+  function closeAiModal() {
+    aiModal.classList.add("hidden");
+  }
+
+  function renderAiDiceAndStepper() {
+    const stepBtns = aiRollStepper.querySelectorAll(".roll-step");
+    stepBtns.forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.roll) === aiRoll);
+    });
+
+    aiDiceFilledCount.textContent = String(aiDice.length);
+
+    const slotHtml = [];
+    for (let i = 0; i < 5; i++) {
+      const face = aiDice[i];
+      if (face) {
+        slotHtml.push(
+          `<button type="button" class="die-slot filled" data-ai-slot="${i}" title="Würfel entfernen">${createDieSVG(face)}</button>`
+        );
+      } else {
+        slotHtml.push(
+          `<div class="die-slot" aria-hidden="true"><span class="die-slot-empty-num">${i + 1}</span></div>`
+        );
+      }
+    }
+    aiSelectedDiceRow.innerHTML = slotHtml.join("");
+
+    const isFull = aiDice.length >= 5;
+    const paletteHtml = [];
+    for (let face = 1; face <= 6; face++) {
+      paletteHtml.push(
+        `<button type="button" class="die-pick-btn" data-ai-face="${face}" ${isFull ? "disabled" : ""} aria-label="Würfel ${face} hinzufügen">${createDieSVG(face)}</button>`
+      );
+    }
+    aiDicePalette.innerHTML = paletteHtml.join("");
+
+    btnAiAnalyze.disabled = aiDice.length !== 5;
+    btnAiAnalyze.textContent =
+      aiRoll === 3
+        ? "✨ 3. Wurf auswerten & Optionen anzeigen"
+        : `✨ KI-Empfehlung für ${aiRoll}. Wurf holen`;
+  }
+
+  function getOpenCategoriesWithScores(col, dice) {
+    return CATEGORIES.filter((cat) => typeof col.scores[cat.id] !== "number").map((cat) => {
+      const res = calculateScoreFromDice(cat.id, dice);
+      return {
+        cat,
+        score: res.score ?? 0,
+        valid: res.valid
+      };
+    });
+  }
+
+  function computeLocalAiAdvice(col, dice, roll, openOptions) {
+    const counts = [0, 0, 0, 0, 0, 0, 0];
+    dice.forEach((d) => counts[d]++);
+    const totals = getPlayerTotals(col);
+
+    // Pick best entry option for roll 3 (or if completed strong lower hand)
+    const sorted = [...openOptions].sort((a, b) => {
+      const aWeight = a.score + (a.cat.section === "upper" && a.score >= a.cat.targetFace * 3 && totals.bonus === 0 ? 12 : 0);
+      const bWeight = b.score + (b.cat.section === "upper" && b.score >= b.cat.targetFace * 3 && totals.bonus === 0 ? 12 : 0);
+      return bWeight - aWeight;
+    });
+
+    const bestEntry = sorted[0];
+    if (roll === 3 || aiForceEntry) {
+      return {
+        source: "Lokale Empfehlung",
+        keepIndices: [0, 1, 2, 3, 4],
+        recommendedCategoryId: bestEntry.cat.id,
+        targetHint: `${bestEntry.cat.label} (${bestEntry.score} Pkt.)`,
+        reason:
+          bestEntry.score > 0
+            ? `Beste verfügbare Punktzahl für diesen Wurf: ${bestEntry.cat.label} bringt ${bestEntry.score} Punkte.`
+            : `Keine passende Kombination offen – ${bestEntry.cat.label} mit 0 Punkten streichen.`
+      };
+    }
+
+    // Check if we already have 5 of a kind, large straight, or full house open & valid
+    const topImmediate = openOptions.find(
+      (o) =>
+        (o.cat.id === "kniffel" && o.score === 50) ||
+        (o.cat.id === "large_straight" && o.score === 40) ||
+        (o.cat.id === "full_house" && o.score === 25)
+    );
+    if (topImmediate) {
+      return {
+        source: "Lokale Empfehlung",
+        keepIndices: [0, 1, 2, 3, 4],
+        recommendedCategoryId: topImmediate.cat.id,
+        targetHint: `${topImmediate.cat.label} (${topImmediate.score} Pkt.)`,
+        reason: `Du hast bereits ${topImmediate.cat.label} (${topImmediate.score} Punkte)! Du kannst alle 5 Würfel behalten und direkt eintragen.`
+      };
+    }
+
+    // Otherwise keep the most frequent face
+    let bestFace = 6;
+    let bestCount = 0;
+    for (let f = 6; f >= 1; f--) {
+      if (counts[f] > bestCount) {
+        bestCount = counts[f];
+        bestFace = f;
+      }
+    }
+
+    const keepIndices = [];
+    dice.forEach((d, idx) => {
+      if (d === bestFace) keepIndices.push(idx);
+    });
+
+    return {
+      source: "Lokale Empfehlung",
+      keepIndices,
+      recommendedCategoryId: bestEntry.cat.id,
+      targetHint: `Sammle ${bestFace}er (${bestCount}× vorhanden)`,
+      reason: `Behalte die ${bestCount}× ${bestFace}er und würfle die übrigen ${5 - keepIndices.length} Würfel neu, um einen Pasch oder mehr ${bestFace}er für den Bonus zu erzielen.`
+    };
+  }
+
+  async function fetchGeminiAdvice(col, dice, roll, openOptions) {
+    const apiKey = getGeminiApiKey().trim();
+    const model = getGeminiModel();
+    if (!apiKey) {
+      return computeLocalAiAdvice(col, dice, roll, openOptions);
+    }
+
+    const totals = getPlayerTotals(col);
+    const openSummary = openOptions
+      .map((o) => `- ${o.cat.id} (${o.cat.label}): aktuell ${o.score} Punkte`)
+      .join("\n");
+
+    const prompt = [
+      `Du bist ein erfahrener Würfelspiel-Stratege (Kniffel/Yahtzee-Regeln).`,
+      `Aktueller Wurf: ${roll} von 3.`,
+      `Aktuelle 5 Würfel (Indizes 0 bis 4): ${JSON.stringify(dice)}.`,
+      `Oberer Teil Zwischensumme: ${totals.upperSum} (Bonus +35 ab 63, noch ${totals.remainingToBonus} Punkte nötig, Differenz zum 3x-Soll: ${totals.upperDiffSum}).`,
+      `Noch offene Kategorien und ihre aktuelle Punktzahl bei diesen 5 Würfeln:`,
+      openSummary,
+      ``,
+      roll < 3 && !aiForceEntry
+        ? `Gib eine Empfehlung, welche Würfel-Indizes (0..4) behalten werden sollen und welche neu gewürfelt werden sollten.`
+        : `Es ist der finale Wurf. Empfiehl die beste offene Kategorie (recommendedCategoryId) zum Eintragen.`,
+      `Antworte ausschließlich als JSON-Objekt mit diesen Feldern:`,
+      `- "keepIndices": Array von Indizes (0..4) aus dem aktuellen Würfel-Array, die behalten werden sollen`,
+      `- "recommendedCategoryId": String (eine der offenen Kategorie-IDs)`,
+      `- "targetHint": Kurzer Titel (max 45 Zeichen), z. B. "Vierer sammeln" oder "Full House (25 Pkt.)"`,
+      `- "reason": Kurze, präzise Begründung auf Deutsch (1-2 Sätze).`
+    ].join("\n");
+
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.2
+          }
+        })
+      });
+
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const parsed = JSON.parse(text);
+
+      const validOpenIds = new Set(openOptions.map((o) => o.cat.id));
+      const recId = validOpenIds.has(parsed.recommendedCategoryId)
+        ? parsed.recommendedCategoryId
+        : openOptions[0].cat.id;
+
+      const keepIndices = Array.isArray(parsed.keepIndices)
+        ? parsed.keepIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < 5)
+        : [];
+
+      return {
+        source: `Gemini (${model.includes("pro") ? "Pro" : "Flash"})`,
+        keepIndices,
+        recommendedCategoryId: recId,
+        targetHint: typeof parsed.targetHint === "string" ? parsed.targetHint : "",
+        reason: typeof parsed.reason === "string" ? parsed.reason : "Empfehlung berechnet."
+      };
+    } catch (err) {
+      const fallback = computeLocalAiAdvice(col, dice, roll, openOptions);
+      fallback.source = "Lokale Empfehlung (API-Fallback)";
+      fallback.reason = `${fallback.reason} (Gemini-Anfrage fehlgeschlagen: ${err.message})`;
+      return fallback;
+    }
+  }
+
+  function renderAiKeepChips() {
+    aiKeepChips.innerHTML = aiDice
+      .map((face, idx) => {
+        const keep = aiKeepMask[idx];
+        return `
+          <button type="button" class="ai-keep-chip ${keep ? "is-keep" : "is-reroll"}" data-keep-idx="${idx}">
+            ${createDieSVG(face)}
+            <span class="ai-keep-chip-tag">${keep ? "Behalten" : "Neu"}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    const keptCount = aiKeepMask.filter(Boolean).length;
+    const nextRollNum = Math.min(3, aiRoll + 1);
+    btnAiNextRoll.textContent =
+      keptCount === 5
+        ? `Alle 5 behalten → ${nextRollNum}. Wurf`
+        : `${keptCount} behalten → ${nextRollNum}. Wurf`;
+  }
+
+  function renderAiEntryOptions(openOptions, recommendedId) {
+    const sorted = [...openOptions].sort((a, b) => {
+      if (a.cat.id === recommendedId) return -1;
+      if (b.cat.id === recommendedId) return 1;
+      return b.score - a.score;
+    });
+
+    aiEntryOptions.innerHTML = sorted
+      .map(({ cat, score }) => {
+        const isRec = cat.id === recommendedId;
+        const scoreText = score === 0 ? "0 (Streichen)" : `${score} Pkt.`;
+        return `
+          <button type="button" class="ai-entry-btn ${isRec ? "is-recommended" : ""}" data-entry-cat-id="${cat.id}" data-entry-score="${score}">
+            <div class="ai-entry-left">
+              <span class="ai-entry-title">
+                <span>${cat.label}</span>
+                ${isRec ? `<span class="ai-rec-pill">✨ Empfehlung</span>` : ""}
+              </span>
+              <span class="ai-entry-sub">${cat.sub}</span>
+            </div>
+            <span class="ai-entry-score ${score === 0 ? "is-zero" : ""}">${scoreText}</span>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  async function runAiAnalysis() {
+    if (aiDice.length !== 5) return;
+    const col = getColumns()[aiTargetColIndex];
+    if (!col) return;
+
+    const openOptions = getOpenCategoriesWithScores(col, aiDice);
+    if (openOptions.length === 0) return;
+
+    aiAdviceBox.classList.remove("hidden");
+    aiAdviceLoading.classList.remove("hidden");
+    aiAdviceContent.classList.add("hidden");
+
+    const advice = await fetchGeminiAdvice(col, aiDice, aiRoll, openOptions);
+
+    aiAdviceLoading.classList.add("hidden");
+    aiAdviceContent.classList.remove("hidden");
+
+    aiSourceBadge.textContent = advice.source;
+    aiTargetHint.textContent = advice.targetHint;
+    aiAdviceReason.textContent = advice.reason;
+
+    const showEntry = aiRoll === 3 || aiForceEntry;
+    if (showEntry) {
+      aiKeepSection.classList.add("hidden");
+      aiEntrySection.classList.remove("hidden");
+      renderAiEntryOptions(openOptions, advice.recommendedCategoryId);
+    } else {
+      aiEntrySection.classList.add("hidden");
+      aiKeepSection.classList.remove("hidden");
+      aiKeepMask = [false, false, false, false, false];
+      advice.keepIndices.forEach((idx) => {
+        if (idx >= 0 && idx < 5) aiKeepMask[idx] = true;
+      });
+      renderAiKeepChips();
+    }
+  }
+
+  // KI-Berater Event Listeners
+  document.getElementById("btn-ai-advisor").addEventListener("click", openAiModal);
+  document.getElementById("btn-close-ai").addEventListener("click", closeAiModal);
+  document.getElementById("btn-cancel-ai").addEventListener("click", closeAiModal);
+  aiModal.addEventListener("click", (e) => {
+    if (e.target === aiModal) closeAiModal();
+  });
+
+  document.getElementById("btn-ai-settings").addEventListener("click", () => {
+    aiSettingsPanel.classList.toggle("hidden");
+  });
+
+  document.getElementById("btn-save-ai-key").addEventListener("click", () => {
+    try {
+      localStorage.setItem(GEMINI_KEY_STORAGE, aiApiKeyInput.value.trim());
+      localStorage.setItem(GEMINI_MODEL_STORAGE, aiModelSelect.value);
+    } catch {
+      // Ignore storage errors
+    }
+    refreshAiKeyStatus();
+    aiSettingsPanel.classList.add("hidden");
+  });
+
+  aiModelSelect.addEventListener("change", () => {
+    try {
+      localStorage.setItem(GEMINI_MODEL_STORAGE, aiModelSelect.value);
+    } catch {
+      // Ignore storage errors
+    }
+  });
+
+  document.getElementById("btn-clear-ai-key").addEventListener("click", () => {
+    try {
+      localStorage.removeItem(GEMINI_KEY_STORAGE);
+    } catch {
+      // Ignore storage errors
+    }
+    refreshAiKeyStatus();
+  });
+
+  aiRollStepper.addEventListener("click", (e) => {
+    const btn = e.target.closest(".roll-step");
+    if (!btn) return;
+    aiRoll = Number(btn.dataset.roll);
+    aiForceEntry = false;
+    aiAdviceBox.classList.add("hidden");
+    renderAiDiceAndStepper();
+  });
+
+  aiDicePalette.addEventListener("click", (e) => {
+    const btn = e.target.closest(".die-pick-btn");
+    if (!btn || aiDice.length >= 5) return;
+    const face = Number(btn.dataset.aiFace);
+    if (face >= 1 && face <= 6) {
+      aiDice.push(face);
+      renderAiDiceAndStepper();
+    }
+  });
+
+  aiSelectedDiceRow.addEventListener("click", (e) => {
+    const slot = e.target.closest(".die-slot.filled");
+    if (!slot) return;
+    const idx = Number(slot.dataset.aiSlot);
+    if (!Number.isNaN(idx)) {
+      aiDice.splice(idx, 1);
+      aiAdviceBox.classList.add("hidden");
+      renderAiDiceAndStepper();
+    }
+  });
+
+  document.getElementById("btn-ai-clear-dice").addEventListener("click", () => {
+    aiDice = [];
+    aiAdviceBox.classList.add("hidden");
+    renderAiDiceAndStepper();
+  });
+
+  btnAiAnalyze.addEventListener("click", () => {
+    aiForceEntry = false;
+    runAiAnalysis();
+  });
+
+  aiKeepChips.addEventListener("click", (e) => {
+    const chip = e.target.closest(".ai-keep-chip");
+    if (!chip) return;
+    const idx = Number(chip.dataset.keepIdx);
+    aiKeepMask[idx] = !aiKeepMask[idx];
+    renderAiKeepChips();
+  });
+
+  btnAiNextRoll.addEventListener("click", () => {
+    const keptDice = aiDice.filter((_, idx) => aiKeepMask[idx]);
+    aiDice = keptDice;
+    aiRoll = Math.min(3, aiRoll + 1);
+    aiForceEntry = false;
+    aiAdviceBox.classList.add("hidden");
+    renderAiDiceAndStepper();
+  });
+
+  btnAiFinishEarly.addEventListener("click", () => {
+    const col = getColumns()[aiTargetColIndex];
+    if (!col || aiDice.length !== 5) return;
+    aiForceEntry = true;
+    runAiAnalysis();
+  });
+
+  aiEntryOptions.addEventListener("click", (e) => {
+    const btn = e.target.closest(".ai-entry-btn");
+    if (!btn) return;
+    const catId = btn.dataset.entryCatId;
+    const score = Number(btn.dataset.entryScore);
+    const columns = getColumns();
+    const col = columns[aiTargetColIndex];
+    if (!col || !catId || Number.isNaN(score)) return;
+
+    col.scores[catId] = score;
+    col.diceUsed[catId] = [...aiDice].sort((a, b) => a - b);
+
+    if (state.gameMode === "single") {
+      state.activeGameIndex = aiTargetColIndex;
+      if (getPlayerTotals(col).filledCount === CATEGORIES.length) {
+        for (let offset = 1; offset <= columns.length; offset++) {
+          const nextIdx = (aiTargetColIndex + offset) % columns.length;
+          if (getPlayerTotals(columns[nextIdx]).filledCount < CATEGORIES.length) {
+            state.activeGameIndex = nextIdx;
+            break;
+          }
+        }
+      }
+    } else if (aiTargetColIndex === state.activePlayerIndex && state.players.length > 1) {
+      for (let offset = 1; offset <= state.players.length; offset++) {
+        const nextIdx = (state.activePlayerIndex + offset) % state.players.length;
+        if (getPlayerTotals(state.players[nextIdx]).filledCount < CATEGORIES.length) {
+          state.activePlayerIndex = nextIdx;
+          break;
+        }
+      }
+    }
+
+    saveState();
+    closeAiModal();
+    render();
+  });
+
   // Escape key closes open modals
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (!scoreModal.classList.contains("hidden")) closeScoreModal();
       if (!playersModal.classList.contains("hidden")) closePlayersModal();
       if (!setupModal.classList.contains("hidden") && setupAllowCancel) closeSetupModal();
+      if (!aiModal.classList.contains("hidden")) closeAiModal();
     }
   });
 

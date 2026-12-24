@@ -32,6 +32,10 @@
       </div>
 
       <div class="topbar-actions">
+        <button type="button" id="btn-ai-advisor" class="btn btn-primary">
+          <span class="btn-icon" aria-hidden="true">✨</span>
+          <span>KI-Berater</span>
+        </button>
         <button type="button" id="btn-manage-players" class="btn btn-secondary">
           <span class="btn-icon" aria-hidden="true">👥</span>
           <span>Spieler (<span id="player-count-badge">2</span>/5)</span>
@@ -239,6 +243,115 @@
         <div class="modal-footer-right">
           <button type="button" id="btn-cancel-setup" class="btn btn-ghost hidden">Abbrechen</button>
           <button type="button" id="btn-start-setup" class="btn btn-primary">Spiel starten</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- KI-Berater Modal (3-Roll Assistant with Gemini) -->
+  <div id="ai-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
+    <div class="modal-card ai-modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-player-tag" id="ai-player-tag">Spieler 1</span>
+          <h2 id="ai-modal-title">KI-Zug-Berater</h2>
+          <p class="modal-desc">Würfel eingeben, Empfehlung erhalten &amp; nach dem 3. Wurf direkt eintragen</p>
+        </div>
+        <div class="ai-header-actions">
+          <button type="button" id="btn-ai-settings" class="icon-btn" title="Gemini API-Key Einstellungen" aria-label="Gemini API-Key Einstellungen">⚙️</button>
+          <button type="button" id="btn-close-ai" class="icon-btn" aria-label="Schließen">✕</button>
+        </div>
+      </div>
+
+      <!-- Collapsible Gemini API Key Settings -->
+      <div id="ai-settings-panel" class="ai-settings-panel hidden">
+        <div class="ai-settings-header">
+          <strong>Gemini API-Einstellungen</strong>
+          <span class="ai-key-status" id="ai-key-status">Kein Key gespeichert</span>
+        </div>
+        <label for="ai-api-key-input" class="ai-field-label">Dein Gemini API-Key (wird nur lokal im Browser gespeichert):</label>
+        <div class="ai-key-row">
+          <input type="password" id="ai-api-key-input" placeholder="AIza..." autocomplete="off" />
+          <button type="button" id="btn-save-ai-key" class="btn btn-secondary">Speichern</button>
+        </div>
+        <div class="ai-model-row">
+          <label for="ai-model-select" class="ai-field-label">Modell:</label>
+          <select id="ai-model-select">
+            <option value="gemini-2.5-flash">Gemini 2.5 Flash (schnell)</option>
+            <option value="gemini-2.5-pro">Gemini 2.5 Pro (tiefgehende Strategie)</option>
+          </select>
+          <button type="button" id="btn-clear-ai-key" class="text-btn">Key entfernen</button>
+        </div>
+      </div>
+
+      <!-- 3-Roll Progress Stepper -->
+      <div class="roll-stepper" id="ai-roll-stepper" aria-label="Wurf-Fortschritt">
+        <button type="button" class="roll-step active" data-roll="1">1. Wurf</button>
+        <button type="button" class="roll-step" data-roll="2">2. Wurf</button>
+        <button type="button" class="roll-step" data-roll="3">3. Wurf (Eintragen)</button>
+      </div>
+
+      <!-- Dice Entry for Current Roll -->
+      <div class="dice-slots-header">
+        <span>Aktuelle 5 Würfel (<span id="ai-dice-filled-count">0</span>/5):</span>
+        <button type="button" id="btn-ai-clear-dice" class="text-btn">Alle leeren</button>
+      </div>
+
+      <div class="selected-dice-row" id="ai-selected-dice-row" aria-label="Aktuelle Würfel im KI-Berater">
+        <!-- 5 slots rendered dynamically -->
+      </div>
+
+      <div class="dice-palette" id="ai-dice-palette">
+        <!-- 1..6 die buttons rendered dynamically -->
+      </div>
+
+      <div class="ai-action-row">
+        <button type="button" id="btn-ai-analyze" class="btn btn-primary btn-full" disabled>
+          ✨ KI-Empfehlung für diesen Wurf holen
+        </button>
+      </div>
+
+      <!-- Advice / Result Box -->
+      <div id="ai-advice-box" class="ai-advice-box hidden">
+        <div id="ai-advice-loading" class="ai-advice-loading hidden">
+          <span class="ai-spinner" aria-hidden="true"></span>
+          <span>Gemini analysiert deinen Wurf und das Spielblatt…</span>
+        </div>
+
+        <div id="ai-advice-content" class="hidden">
+          <div class="ai-advice-badge-row">
+            <span class="ai-source-badge" id="ai-source-badge">Gemini KI</span>
+            <span class="ai-target-hint" id="ai-target-hint"></span>
+          </div>
+          <p class="ai-advice-reason" id="ai-advice-reason"></p>
+
+          <!-- For Roll 1 & 2: Keep vs Reroll -->
+          <div id="ai-keep-section" class="ai-keep-section hidden">
+            <div class="ai-keep-label">Empfehlung zum Behalten (antippen zum Anpassen):</div>
+            <div class="ai-keep-chips" id="ai-keep-chips"></div>
+            <div class="ai-next-roll-actions">
+              <button type="button" id="btn-ai-next-roll" class="btn btn-primary">
+                Behaltene übernehmen → Nächster Wurf
+              </button>
+              <button type="button" id="btn-ai-finish-early" class="btn btn-secondary">
+                Jetzt direkt eintragen
+              </button>
+            </div>
+          </div>
+
+          <!-- For Roll 3 (or finish early): Category options to apply -->
+          <div id="ai-entry-section" class="ai-entry-section hidden">
+            <div class="ai-keep-label">Optionen zum Eintragen (auswählen zum Übernehmen):</div>
+            <div class="ai-entry-options" id="ai-entry-options">
+              <!-- Rendered dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="modal-footer-right">
+          <button type="button" id="btn-cancel-ai" class="btn btn-ghost">Schließen</button>
         </div>
       </div>
     </div>
