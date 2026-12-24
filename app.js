@@ -20,7 +20,7 @@
     { id: "small_straight", section: "lower", label: "Kleine Straße", sub: "30 Punkte (4 in Folge)", pip: "KS", fixedScore: 30 },
     { id: "large_straight", section: "lower", label: "Große Straße", sub: "40 Punkte (5 in Folge)", pip: "GS", fixedScore: 40 },
     { id: "kniffel", section: "lower", label: "5 Gleiche", sub: "50 Punkte (alle Würfel gleich)", pip: "5×", fixedScore: 50 },
-    { id: "extra_kniffel", section: "lower", optional: true, label: "Zusatz-5-Gleiche", sub: "Je +50 Punkte (weitere 5 Gleiche)", pip: "+50" },
+    { id: "extra_kniffel", section: "lower", optional: true, isCount: true, unitPoints: 50, label: "Zusatz-5-Gleiche", sub: "Anzahl eingeben (je +50 Punkte)", pip: "+50" },
     { id: "chance", section: "lower", label: "Chance", sub: "Alle Augen zählen", pip: "?" }
   ];
   const STANDARD_CATEGORIES = CATEGORIES.filter((c) => !c.optional);
@@ -199,7 +199,7 @@
           upperDiffSum += val - cat.targetFace * 3;
           upperFilledCount++;
         } else {
-          lowerSum += val;
+          lowerSum += cat.isCount ? val * cat.unitPoints : val;
         }
       }
     }
@@ -320,10 +320,10 @@
       case "extra_kniffel": {
         const ok = maxCount === 5;
         return {
-          score: ok ? 50 : 0,
+          score: ok ? 1 : 0,
           valid: ok,
           complete: true,
-          message: ok ? "Zusatz-5-Gleiche! +50 Punkte" : "Keine 5 Gleichen (0 Punkte)"
+          message: ok ? "Zusatz-5-Gleiche! Anzahl: 1 (+50 Pkt.)" : "Keine 5 Gleichen (Anzahl: 0)"
         };
       }
       case "chance": {
@@ -490,10 +490,13 @@
           diffBadge = `<span class="score-diff ${d.cls}" title="Differenz zum Soll (${cat.targetFace * 3})">${d.text}</span>`;
         }
 
+        const displayVal = hasVal ? (cat.isCount && val > 0 ? `${val}×` : String(val)) : "";
         const diceNote =
-          hasVal && Array.isArray(dice) && dice.length > 0
-            ? `<span class="score-dice-mini">${dice.join("·")}</span>`
-            : "";
+          hasVal && cat.isCount && val > 0
+            ? `<span class="score-dice-mini">+${val * cat.unitPoints} Pkt.</span>`
+            : hasVal && Array.isArray(dice) && dice.length > 0
+              ? `<span class="score-dice-mini">${dice.join("·")}</span>`
+              : "";
 
         return `
           <td class="${isActiveCol ? "is-active-col" : ""}">
@@ -504,7 +507,7 @@
               data-cat-id="${cat.id}"
               aria-label="${escapeHtml(col.name)} – ${cat.label}: ${hasVal ? val : "leer"}"
             >
-              ${hasVal ? `<span class="score-main-row"><span class="score-val">${val}</span>${diffBadge}</span>${diceNote}` : ""}
+              ${hasVal ? `<span class="score-main-row"><span class="score-val">${displayVal}</span>${diffBadge}</span>${diceNote}` : ""}
             </button>
           </td>
         `;
@@ -566,11 +569,18 @@
       btnClearCell.classList.add("hidden");
     }
 
+    const sumLabel = document.querySelector('label[for="direct-sum-input"]');
+    if (sumLabel) {
+      sumLabel.textContent = cat.isCount
+        ? "Anzahl direkt eingeben (je +50 Pkt.):"
+        : "Oder Punktzahl direkt eingeben:";
+    }
+
     // Build quick presets for direct sum tab
     renderQuickPresets(cat);
 
     // Choose initial tab
-    if (typeof existingVal === "number" && (!existingDice || existingDice.length === 0)) {
+    if (cat.isCount || (typeof existingVal === "number" && (!existingDice || existingDice.length === 0))) {
       setModalMode("sum");
     } else {
       setModalMode(state.lastInputMode || "dice");
@@ -656,7 +666,7 @@
       const n = cat.targetFace;
       presets = [0, n, 2 * n, 3 * n, 4 * n, 5 * n];
     } else if (cat.id === "extra_kniffel") {
-      presets = [50, 100, 150, 200, 250, 0];
+      presets = [0, 1, 2, 3, 4, 5];
     } else if (typeof cat.fixedScore === "number") {
       presets = [cat.fixedScore, 0];
     } else {
