@@ -1081,6 +1081,7 @@
   // KI-Berater (3-Roll Assistant with Gemini API)
   const GEMINI_KEY_STORAGE = "joekniapp_gemini_key";
   const GEMINI_MODEL_STORAGE = "joekniapp_gemini_model";
+  const GEMINI_MODELS_STORAGE = "joekniapp_gemini_models_v1";
 
   const aiModal = document.getElementById("ai-modal");
   const aiPlayerTag = document.getElementById("ai-player-tag");
@@ -1122,18 +1123,121 @@
 
   function getGeminiModel() {
     try {
-      return localStorage.getItem(GEMINI_MODEL_STORAGE) || "gemini-2.5-flash";
+      return localStorage.getItem(GEMINI_MODEL_STORAGE) || "";
     } catch {
-      return "gemini-2.5-flash";
+      return "";
+    }
+  }
+
+  function getSavedGeminiModels() {
+    try {
+      const raw = localStorage.getItem(GEMINI_MODELS_STORAGE);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function renderGeminiModelOptions() {
+    const models = getSavedGeminiModels();
+    const current = getGeminiModel();
+    if (models.length === 0) {
+      aiModelSelect.innerHTML = `<option value="">Bitte API-Key speichern zum Laden…</option>`;
+      return;
+    }
+
+    aiModelSelect.innerHTML = models
+      .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)} (${escapeHtml(m.id)})</option>`)
+      .join("");
+
+    if (current && models.some((m) => m.id === current)) {
+      aiModelSelect.value = current;
+    } else {
+      const preferred =
+        models.find((m) => m.id.includes("flash") && !m.id.includes("tts") && !m.id.includes("image")) ||
+        models.find((m) => m.id.includes("pro") && !m.id.includes("tts") && !m.id.includes("image")) ||
+        models[0];
+      if (preferred) {
+        aiModelSelect.value = preferred.id;
+        try {
+          localStorage.setItem(GEMINI_MODEL_STORAGE, preferred.id);
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }
+
+  async function loadGeminiModels(apiKey) {
+    const key = (apiKey || getGeminiApiKey()).trim();
+    if (!key) {
+      renderGeminiModelOptions();
+      return { ok: false, count: 0 };
+    }
+
+    aiKeyStatus.textContent = "Lade verfügbare Modelle…";
+    aiKeyStatus.classList.remove("is-saved");
+
+    try {
+      const allModels = [];
+      let pageToken = "";
+      for (let page = 0; page < 5; page++) {
+        const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "";
+        const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}&pageSize=100${tokenParam}`;
+        const resp = await fetch(url);
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        if (Array.isArray(data.models)) {
+          allModels.push(...data.models);
+        }
+        if (!data.nextPageToken) break;
+        pageToken = data.nextPageToken;
+      }
+
+      const filtered = allModels
+        .filter(
+          (m) =>
+            typeof m.name === "string" &&
+            Array.isArray(m.supportedGenerationMethods) &&
+            m.supportedGenerationMethods.includes("generateContent") &&
+            m.name.toLowerCase().includes("gemini")
+        )
+        .map((m) => ({
+          id: m.name.replace(/^models\//, ""),
+          label: m.displayName || m.name.replace(/^models\//, "")
+        }))
+        .sort((a, b) => b.id.localeCompare(a.id));
+
+      try {
+        localStorage.setItem(GEMINI_MODELS_STORAGE, JSON.stringify(filtered));
+      } catch {
+        // Ignore
+      }
+
+      renderGeminiModelOptions();
+      aiKeyStatus.textContent = `Key gespeichert · ${filtered.length} Modelle geladen ✓`;
+      aiKeyStatus.classList.add("is-saved");
+      return { ok: true, count: filtered.length };
+    } catch (err) {
+      aiKeyStatus.textContent = `Fehler beim Laden (${err.message})`;
+      aiKeyStatus.classList.remove("is-saved");
+      return { ok: false, count: 0 };
     }
   }
 
   function refreshAiKeyStatus() {
     const key = getGeminiApiKey();
     aiApiKeyInput.value = key;
-    aiModelSelect.value = getGeminiModel();
+    renderGeminiModelOptions();
+    const models = getSavedGeminiModels();
     if (key) {
-      aiKeyStatus.textContent = "API-Key gespeichert ✓";
+      aiKeyStatus.textContent =
+        models.length > 0
+          ? `API-Key gespeichert · ${models.length} Modelle ✓`
+          : "API-Key gespeichert ✓";
       aiKeyStatus.classList.add("is-saved");
     } else {
       aiKeyStatus.textContent = "Kein Key (lokale Basis-Empfehlung aktiv)";
@@ -1164,6 +1268,9 @@
     aiForceEntry = false;
 
     refreshAiKeyStatus();
+    if (getGeminiApiKey() && getSavedGeminiModels().length === 0) {
+      loadGeminiModels(getGeminiApiKey());
+    }
     aiAdviceBox.classList.add("hidden");
     renderAiDiceAndStepper();
     aiModal.classList.remove("hidden");
@@ -1292,8 +1399,16 @@
 
   async function fetchGeminiAdvice(col, dice, roll, openOptions) {
     const apiKey = getGeminiApiKey().trim();
-    const model = getGeminiModel();
     if (!apiKey) {
+      return computeLocalAiAdvice(col, dice, roll, openOptions);
+    }
+
+    let model = getGeminiModel();
+    if (!model) {
+      await loadGeminiModels(apiKey);
+      model = getGeminiModel();
+    }
+    if (!model) {
       return computeLocalAiAdvice(col, dice, roll, openOptions);
     }
 
@@ -1351,7 +1466,7 @@
         : [];
 
       return {
-        source: `Gemini (${model.includes("pro") ? "Pro" : "Flash"})`,
+        source: `Gemini · ${model}`,
         keepIndices,
         recommendedCategoryId: recId,
         targetHint: typeof parsed.targetHint === "string" ? parsed.targetHint : "",
@@ -1462,15 +1577,33 @@
     aiSettingsPanel.classList.toggle("hidden");
   });
 
-  document.getElementById("btn-save-ai-key").addEventListener("click", () => {
+  document.getElementById("btn-save-ai-key").addEventListener("click", async () => {
+    const key = aiApiKeyInput.value.trim();
     try {
-      localStorage.setItem(GEMINI_KEY_STORAGE, aiApiKeyInput.value.trim());
-      localStorage.setItem(GEMINI_MODEL_STORAGE, aiModelSelect.value);
+      localStorage.setItem(GEMINI_KEY_STORAGE, key);
+      if (aiModelSelect.value) {
+        localStorage.setItem(GEMINI_MODEL_STORAGE, aiModelSelect.value);
+      }
     } catch {
       // Ignore storage errors
     }
-    refreshAiKeyStatus();
-    aiSettingsPanel.classList.add("hidden");
+    if (key) {
+      const res = await loadGeminiModels(key);
+      if (res.ok) {
+        aiSettingsPanel.classList.add("hidden");
+      }
+    } else {
+      refreshAiKeyStatus();
+    }
+  });
+
+  document.getElementById("btn-refresh-models").addEventListener("click", async () => {
+    const key = aiApiKeyInput.value.trim() || getGeminiApiKey();
+    if (!key) {
+      aiKeyStatus.textContent = "Bitte zuerst API-Key eingeben";
+      return;
+    }
+    await loadGeminiModels(key);
   });
 
   aiModelSelect.addEventListener("change", () => {
@@ -1484,6 +1617,8 @@
   document.getElementById("btn-clear-ai-key").addEventListener("click", () => {
     try {
       localStorage.removeItem(GEMINI_KEY_STORAGE);
+      localStorage.removeItem(GEMINI_MODELS_STORAGE);
+      localStorage.removeItem(GEMINI_MODEL_STORAGE);
     } catch {
       // Ignore storage errors
     }
