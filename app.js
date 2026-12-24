@@ -2034,4 +2034,11 @@
   if (!state.gameStarted) {
     openSetupModal(false);
   }
+
+  // Register Service Worker for PWA installability & offline support
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {
+      // Ignore registration errors on file:// or unsupported contexts
+    });
+  }
 })();
