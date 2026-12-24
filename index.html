@@ -326,13 +326,15 @@
         <div id="ai-advice-content" class="hidden">
           <div class="ai-advice-badge-row">
             <span class="ai-source-badge" id="ai-source-badge">Gemini KI</span>
-            <span class="ai-target-hint" id="ai-target-hint"></span>
+            <span class="ai-target-hint" id="ai-target-hint">3 Vorschläge</span>
           </div>
-          <p class="ai-advice-reason" id="ai-advice-reason"></p>
 
-          <!-- For Roll 1 & 2: Keep vs Reroll -->
+          <!-- For Roll 1 & 2: 3 Strategy Suggestions + Keep Chips -->
           <div id="ai-keep-section" class="ai-keep-section hidden">
-            <div class="ai-keep-label">Empfehlung zum Behalten (antippen zum Anpassen):</div>
+            <div class="ai-keep-label">3 Strategie-Vorschläge (zum Auswählen antippen):</div>
+            <div class="ai-suggestions-list" id="ai-suggestions-list"></div>
+
+            <div class="ai-keep-label">Gewählte Würfel zum Behalten (antippen zum Anpassen):</div>
             <div class="ai-keep-chips" id="ai-keep-chips"></div>
             <div class="ai-next-roll-actions">
               <button type="button" id="btn-ai-next-roll" class="btn btn-primary">

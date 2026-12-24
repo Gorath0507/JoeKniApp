@@ -1475,3 +1475,65 @@ td.is-active-col .score-cell-btn:hover {
 .impressum-body strong {
   color: var(--ink-primary);
 }
+
+/* 3 Strategy Suggestions */
+.ai-suggestions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ai-suggestion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
+  background: #ffffff;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.ai-suggestion-card:hover {
+  border-color: var(--accent);
+  background: var(--bg-active-col);
+}
+
+.ai-suggestion-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ai-suggestion-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ai-suggestion-title {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--ink-primary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-suggestion-keep {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.ai-suggestion-reason {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  line-height: 1.38;
+}

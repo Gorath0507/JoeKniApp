@@ -1099,7 +1099,7 @@
   const aiAdviceContent = document.getElementById("ai-advice-content");
   const aiSourceBadge = document.getElementById("ai-source-badge");
   const aiTargetHint = document.getElementById("ai-target-hint");
-  const aiAdviceReason = document.getElementById("ai-advice-reason");
+  const aiSuggestionsList = document.getElementById("ai-suggestions-list");
   const aiKeepSection = document.getElementById("ai-keep-section");
   const aiKeepChips = document.getElementById("ai-keep-chips");
   const btnAiNextRoll = document.getElementById("btn-ai-next-roll");
@@ -1112,6 +1112,8 @@
   let aiKeepMask = [false, false, false, false, false];
   let aiForceEntry = false;
   let aiTargetColIndex = 0;
+  let currentAiSuggestions = [];
+  let selectedSuggestionIndex = 0;
 
   function getGeminiApiKey() {
     try {
@@ -1330,70 +1332,266 @@
     });
   }
 
+  function rankEntryOption(opt, totals) {
+    const { cat, score } = opt;
+    // Chance is strictly the last resort
+    if (cat.id === "chance") {
+      return score > 0 ? -50 + score * 0.1 : -500;
+    }
+    if (score === 0) {
+      // If we must scratch (0), prefer scratching low-impact fields first
+      const scratchPriority = {
+        ones: -10,
+        twos: -15,
+        kniffel: -20,
+        large_straight: -25,
+        four_kind: -30,
+        threes: -35,
+        small_straight: -40,
+        full_house: -45,
+        three_kind: -50,
+        fours: -55,
+        fives: -60,
+        sixes: -65
+      };
+      return scratchPriority[cat.id] ?? -40;
+    }
+
+    let weight = score;
+    if (cat.section === "upper") {
+      const target = cat.targetFace * 3;
+      if (totals.bonus === 0) {
+        if (score >= target) {
+          weight += 32; // Strong bonus boost when hitting 3x or more
+        } else if (score >= cat.targetFace * 2 && cat.targetFace >= 4) {
+          weight += 10;
+        }
+      } else {
+        weight += 4;
+      }
+    }
+    return weight;
+  }
+
   function computeLocalAiAdvice(col, dice, roll, openOptions) {
     const counts = [0, 0, 0, 0, 0, 0, 0];
     dice.forEach((d) => counts[d]++);
     const totals = getPlayerTotals(col);
+    const openMap = new Map(openOptions.map((o) => [o.cat.id, o]));
 
-    // Pick best entry option for roll 3 (or if completed strong lower hand)
-    const sorted = [...openOptions].sort((a, b) => {
-      const aWeight = a.score + (a.cat.section === "upper" && a.score >= a.cat.targetFace * 3 && totals.bonus === 0 ? 12 : 0);
-      const bWeight = b.score + (b.cat.section === "upper" && b.score >= b.cat.targetFace * 3 && totals.bonus === 0 ? 12 : 0);
-      return bWeight - aWeight;
-    });
-
-    const bestEntry = sorted[0];
-    if (roll === 3 || aiForceEntry) {
-      return {
-        source: "Lokale Empfehlung",
-        keepIndices: [0, 1, 2, 3, 4],
-        recommendedCategoryId: bestEntry.cat.id,
-        targetHint: `${bestEntry.cat.label} (${bestEntry.score} Pkt.)`,
-        reason:
-          bestEntry.score > 0
-            ? `Beste verfügbare Punktzahl für diesen Wurf: ${bestEntry.cat.label} bringt ${bestEntry.score} Punkte.`
-            : `Keine passende Kombination offen – ${bestEntry.cat.label} mit 0 Punkten streichen.`
-      };
-    }
-
-    // Check if we already have 5 of a kind, large straight, or full house open & valid
-    const topImmediate = openOptions.find(
-      (o) =>
-        (o.cat.id === "kniffel" && o.score === 50) ||
-        (o.cat.id === "large_straight" && o.score === 40) ||
-        (o.cat.id === "full_house" && o.score === 25)
+    const rankedEntries = [...openOptions].sort(
+      (a, b) => rankEntryOption(b, totals) - rankEntryOption(a, totals)
     );
-    if (topImmediate) {
+
+    if (roll === 3 || aiForceEntry) {
+      const top3 = rankedEntries.slice(0, 3).map((opt) => {
+        let reason = "";
+        if (opt.cat.id === "chance") {
+          reason = `Notlösung (Chance): ${opt.score} Punkte, da keine andere offene Kategorie besser passt.`;
+        } else if (opt.score === 0) {
+          reason = `Keine passende Kombination – ${opt.cat.label} mit 0 Punkten streichen.`;
+        } else if (opt.cat.section === "upper" && totals.bonus === 0) {
+          const diff = opt.score - opt.cat.targetFace * 3;
+          reason =
+            diff >= 0
+              ? `Sehr gut für den Bonus (+35): ${opt.score} Pkt. (${diff >= 0 ? `+${diff}` : diff} zum 3×-Soll).`
+              : `Zählt für den oberen Bonus (${opt.score} Pkt., ${diff} zum 3×-Soll).`;
+        } else {
+          reason = `${opt.cat.label} bringt sichere ${opt.score} Punkte.`;
+        }
+        return {
+          keepIndices: [0, 1, 2, 3, 4],
+          recommendedCategoryId: opt.cat.id,
+          targetHint: `${opt.cat.label} (${opt.score} Pkt.)`,
+          reason
+        };
+      });
+
       return {
         source: "Lokale Empfehlung",
-        keepIndices: [0, 1, 2, 3, 4],
-        recommendedCategoryId: topImmediate.cat.id,
-        targetHint: `${topImmediate.cat.label} (${topImmediate.score} Pkt.)`,
-        reason: `Du hast bereits ${topImmediate.cat.label} (${topImmediate.score} Punkte)! Du kannst alle 5 Würfel behalten und direkt eintragen.`
+        suggestions: top3
       };
     }
 
-    // Otherwise keep the most frequent face
-    let bestFace = 6;
-    let bestCount = 0;
-    for (let f = 6; f >= 1; f--) {
-      if (counts[f] > bestCount) {
-        bestCount = counts[f];
-        bestFace = f;
+    // Roll 1 or 2: build candidate keep strategies (never target Chance!)
+    const candidates = [];
+    const bestEntryFallback = rankedEntries[0]?.cat.id || openOptions[0].cat.id;
+
+    // 1) Immediate strong lower hand already complete
+    for (const id of ["kniffel", "large_straight", "full_house", "small_straight"]) {
+      const opt = openMap.get(id);
+      if (opt && opt.score > 0) {
+        candidates.push({
+          priority: opt.score + 55,
+          keepIndices: [0, 1, 2, 3, 4],
+          recommendedCategoryId: id,
+          targetHint: `${opt.cat.label} (${opt.score} Pkt.)`,
+          reason: `Bereits komplett: ${opt.cat.label} bringt ${opt.score} Punkte! Alle 5 behalten oder direkt eintragen.`
+        });
       }
     }
 
-    const keepIndices = [];
-    dice.forEach((d, idx) => {
-      if (d === bestFace) keepIndices.push(idx);
-    });
+    // 2) Upper-section Bonus targets (very high priority when bonus === 0)
+    const upperCats = CATEGORIES.filter((c) => c.section === "upper" && openMap.has(c.id));
+    for (const cat of upperCats) {
+      const f = cat.targetFace;
+      const cnt = counts[f];
+      if (cnt === 0) continue;
+      const keepIndices = [];
+      dice.forEach((d, idx) => {
+        if (d === f) keepIndices.push(idx);
+      });
+      const bonusBoost = totals.bonus === 0 ? 30 : 5;
+      const priority = cnt * 22 + f * 3 + (cnt >= 2 ? bonusBoost : 0);
+      candidates.push({
+        priority,
+        keepIndices,
+        recommendedCategoryId: cat.id,
+        targetHint: `${cat.label} sammeln (${cnt}× ${f}er · Bonus-Fokus)`,
+        reason:
+          totals.bonus === 0
+            ? `${cnt}× ${f}er behalten für den 63er-Bonus (+35 Pkt.) und ${5 - cnt} Würfel neu werfen.`
+            : `${cnt}× ${f}er behalten und auf weitere ${f}er oder einen Pasch würfeln.`
+      });
+    }
+
+    // 3) Full House: ONLY suggest rolling for Full House when 2x2 equal dice exist!
+    const pairs = [];
+    for (let f = 6; f >= 1; f--) {
+      if (counts[f] === 2) pairs.push(f);
+    }
+    if (openMap.has("full_house") && pairs.length === 2) {
+      const keepIndices = [];
+      dice.forEach((d, idx) => {
+        if (d === pairs[0] || d === pairs[1]) keepIndices.push(idx);
+      });
+      candidates.push({
+        priority: 72,
+        keepIndices,
+        recommendedCategoryId: "full_house",
+        targetHint: `Full House (2×2: ${pairs[0]}er & ${pairs[1]}er)`,
+        reason: `2×2 gleiche Würfel (${pairs[0]}er & ${pairs[1]}er) behalten und 1 Würfel auf Full House (25 Pkt.) nachwerfen.`
+      });
+    }
+
+    // 4) Straight attempts (3 or 4 consecutive unique faces)
+    if (openMap.has("large_straight") || openMap.has("small_straight")) {
+      const straightWindows = [
+        [1, 2, 3, 4, 5],
+        [2, 3, 4, 5, 6],
+        [1, 2, 3, 4],
+        [2, 3, 4, 5],
+        [3, 4, 5, 6]
+      ];
+      let bestStraightKeep = [];
+      for (const win of straightWindows) {
+        const hitFaces = win.filter((f) => counts[f] > 0);
+        if (hitFaces.length >= 3 && hitFaces.length > bestStraightKeep.length) {
+          bestStraightKeep = hitFaces;
+        }
+      }
+      if (bestStraightKeep.length >= 3) {
+        const usedFaces = new Set();
+        const keepIndices = [];
+        dice.forEach((d, idx) => {
+          if (bestStraightKeep.includes(d) && !usedFaces.has(d)) {
+            usedFaces.add(d);
+            keepIndices.push(idx);
+          }
+        });
+        const is4 = bestStraightKeep.length === 4;
+        const targetId = openMap.has("large_straight") ? "large_straight" : "small_straight";
+        candidates.push({
+          priority: is4 ? 68 : 42,
+          keepIndices,
+          recommendedCategoryId: targetId,
+          targetHint: is4 ? `Straße (4 in Folge behalten)` : `Straße (${bestStraightKeep.join("-")} behalten)`,
+          reason: `${bestStraightKeep.length} passende Straßen-Würfel (${bestStraightKeep.join(", ")}) behalten für Kleine/Große Straße.`
+        });
+      }
+    }
+
+    // 5) Pasch (3x / 4x / 5 Gleiche) for faces whose upper category might already be closed
+    if (openMap.has("three_kind") || openMap.has("four_kind") || openMap.has("kniffel")) {
+      for (let f = 6; f >= 1; f--) {
+        if (counts[f] >= 2) {
+          const keepIndices = [];
+          dice.forEach((d, idx) => {
+            if (d === f) keepIndices.push(idx);
+          });
+          const targetId = openMap.has("four_kind")
+            ? "four_kind"
+            : openMap.has("three_kind")
+              ? "three_kind"
+              : "kniffel";
+          candidates.push({
+            priority: counts[f] * 18 + f * 2,
+            keepIndices,
+            recommendedCategoryId: targetId,
+            targetHint: `Pasch / 5 Gleiche mit ${f}ern`,
+            reason: `${counts[f]}× ${f}er behalten für Dreier-/Viererpasch oder 5 Gleiche.`
+          });
+        }
+      }
+    }
+
+    // Sort & deduplicate by keepIndices signature
+    candidates.sort((a, b) => b.priority - a.priority);
+    const uniqueSuggestions = [];
+    const seenKeys = new Set();
+    for (const c of candidates) {
+      const key = c.keepIndices.join(",");
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      uniqueSuggestions.push({
+        keepIndices: c.keepIndices,
+        recommendedCategoryId: c.recommendedCategoryId,
+        targetHint: c.targetHint,
+        reason: c.reason
+      });
+      if (uniqueSuggestions.length === 3) break;
+    }
+
+    // Pad up to 3 suggestions if needed
+    if (uniqueSuggestions.length === 0) {
+      uniqueSuggestions.push({
+        keepIndices: [],
+        recommendedCategoryId: bestEntryFallback,
+        targetHint: "Alle 5 neu würfeln",
+        reason: "Kein starkes Muster – alle 5 Würfel neu werfen (Chance bleibt als letzter Ausweg)."
+      });
+    }
+    while (uniqueSuggestions.length < 3) {
+      const idx = uniqueSuggestions.length;
+      if (idx === 1 && !seenKeys.has("")) {
+        seenKeys.add("");
+        uniqueSuggestions.push({
+          keepIndices: [],
+          recommendedCategoryId: bestEntryFallback,
+          targetHint: "Alle 5 neu würfeln",
+          reason: "Alternativ komplett neu würfeln für eine bessere Bonus- oder Straßen-Chance."
+        });
+      } else {
+        const highFace = [...dice].sort((a, b) => b - a)[0];
+        const highIdx = dice.indexOf(highFace);
+        const key = String(highIdx);
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          uniqueSuggestions.push({
+            keepIndices: [highIdx],
+            recommendedCategoryId: bestEntryFallback,
+            targetHint: `Höchsten Würfel (${highFace}) behalten`,
+            reason: `Nur die ${highFace} behalten und die anderen 4 Würfel neu werfen.`
+          });
+        } else {
+          break;
+        }
+      }
+    }
 
     return {
       source: "Lokale Empfehlung",
-      keepIndices,
-      recommendedCategoryId: bestEntry.cat.id,
-      targetHint: `Sammle ${bestFace}er (${bestCount}× vorhanden)`,
-      reason: `Behalte die ${bestCount}× ${bestFace}er und würfle die übrigen ${5 - keepIndices.length} Würfel neu, um einen Pasch oder mehr ${bestFace}er für den Bonus zu erzielen.`
+      suggestions: uniqueSuggestions
     };
   }
 
@@ -1418,21 +1616,27 @@
       .join("\n");
 
     const prompt = [
-      `Du bist ein erfahrener Würfelspiel-Stratege (Kniffel/Yahtzee-Regeln).`,
+      `Du bist ein erfahrener Würfelspiel-Stratege (5 Würfel, klassische Regeln wie Kniffel/Yahtzee).`,
       `Aktueller Wurf: ${roll} von 3.`,
       `Aktuelle 5 Würfel (Indizes 0 bis 4): ${JSON.stringify(dice)}.`,
       `Oberer Teil Zwischensumme: ${totals.upperSum} (Bonus +35 ab 63, noch ${totals.remainingToBonus} Punkte nötig, Differenz zum 3x-Soll: ${totals.upperDiffSum}).`,
       `Noch offene Kategorien und ihre aktuelle Punktzahl bei diesen 5 Würfeln:`,
       openSummary,
       ``,
+      `STRIKTE STRATEGIE-REGELN:`,
+      `1. BONUS HAT SEHR HOHE PRIORITÄT: Wenn der 63er-Bonus (+35) noch offen ist, bevorzuge stark das Sammeln und Eintragen offener Zahlen im oberen Teil (ones..sixes).`,
+      `2. CHANCE IST DER LETZTE AUSWEG: Es muss immer zuerst probiert werden, alle anderen offenen Felder zu füllen. Empfiehl "chance" niemals als Ziel in Wurf 1/2 und in Wurf 3 nur dann, wenn keine andere offene Kategorie sinnvoll befüllt werden kann.`,
+      `3. FULL HOUSE REGEL: Schlage bei Wurf 1 oder 2 NUR DANN vor auf "full_house" zu würfeln, wenn bereits 2x2 gleiche Würfel (zwei Paare) vorliegen (oder Full House schon komplett ist).`,
+      `4. Liefere GENAU 3 unterschiedliche, nach Qualität sortierte Vorschläge (1. = beste Empfehlung, 2. = Alternative, 3. = weitere Option).`,
+      ``,
       roll < 3 && !aiForceEntry
-        ? `Gib eine Empfehlung, welche Würfel-Indizes (0..4) behalten werden sollen und welche neu gewürfelt werden sollten.`
-        : `Es ist der finale Wurf. Empfiehl die beste offene Kategorie (recommendedCategoryId) zum Eintragen.`,
-      `Antworte ausschließlich als JSON-Objekt mit diesen Feldern:`,
-      `- "keepIndices": Array von Indizes (0..4) aus dem aktuellen Würfel-Array, die behalten werden sollen`,
+        ? `Gib für jeden der 3 Vorschläge an, welche Würfel-Indizes (0..4) behalten werden sollen.`
+        : `Es ist der finale Wurf. Gib 3 unterschiedliche offene Kategorie-Empfehlungen (recommendedCategoryId) zum Eintragen.`,
+      `Antworte ausschließlich als JSON-Objekt mit dem Feld "suggestions" (Array mit 3 Objekten), jedes Objekt hat:`,
+      `- "keepIndices": Array von Indizes (0..4) aus dem aktuellen Würfel-Array`,
       `- "recommendedCategoryId": String (eine der offenen Kategorie-IDs)`,
-      `- "targetHint": Kurzer Titel (max 45 Zeichen), z. B. "Vierer sammeln" oder "Full House (25 Pkt.)"`,
-      `- "reason": Kurze, präzise Begründung auf Deutsch (1-2 Sätze).`
+      `- "targetHint": Kurzer Titel (max 45 Zeichen), z. B. "Vierer sammeln (Bonus)"`,
+      `- "reason": Kurze Begründung auf Deutsch (1 Satz).`
     ].join("\n");
 
     try {
@@ -1457,27 +1661,74 @@
       const parsed = JSON.parse(text);
 
       const validOpenIds = new Set(openOptions.map((o) => o.cat.id));
-      const recId = validOpenIds.has(parsed.recommendedCategoryId)
-        ? parsed.recommendedCategoryId
-        : openOptions[0].cat.id;
+      const rawSuggestions = Array.isArray(parsed.suggestions) ? parsed.suggestions : [];
+      const suggestions = rawSuggestions.slice(0, 3).map((s) => ({
+        keepIndices: Array.isArray(s.keepIndices)
+          ? s.keepIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < 5)
+          : [],
+        recommendedCategoryId: validOpenIds.has(s.recommendedCategoryId)
+          ? s.recommendedCategoryId
+          : openOptions[0].cat.id,
+        targetHint: typeof s.targetHint === "string" ? s.targetHint : "",
+        reason: typeof s.reason === "string" ? s.reason : "Empfehlung berechnet."
+      }));
 
-      const keepIndices = Array.isArray(parsed.keepIndices)
-        ? parsed.keepIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < 5)
-        : [];
+      if (suggestions.length === 0) {
+        throw new Error("Keine Vorschläge erhalten");
+      }
 
       return {
         source: `Gemini · ${model}`,
-        keepIndices,
-        recommendedCategoryId: recId,
-        targetHint: typeof parsed.targetHint === "string" ? parsed.targetHint : "",
-        reason: typeof parsed.reason === "string" ? parsed.reason : "Empfehlung berechnet."
+        suggestions
       };
     } catch (err) {
       const fallback = computeLocalAiAdvice(col, dice, roll, openOptions);
       fallback.source = "Lokale Empfehlung (API-Fallback)";
-      fallback.reason = `${fallback.reason} (Gemini-Anfrage fehlgeschlagen: ${err.message})`;
+      if (fallback.suggestions[0]) {
+        fallback.suggestions[0].reason += ` (Gemini-Fehler: ${err.message})`;
+      }
       return fallback;
     }
+  }
+
+  function applySuggestionKeep(idx) {
+    selectedSuggestionIndex = idx;
+    const suggestion = currentAiSuggestions[idx];
+    if (!suggestion) return;
+    aiKeepMask = [false, false, false, false, false];
+    suggestion.keepIndices.forEach((dieIdx) => {
+      if (dieIdx >= 0 && dieIdx < 5) aiKeepMask[dieIdx] = true;
+    });
+    renderAiSuggestionsList();
+    renderAiKeepChips();
+  }
+
+  function renderAiSuggestionsList() {
+    aiSuggestionsList.innerHTML = currentAiSuggestions
+      .map((s, idx) => {
+        const isSel = idx === selectedSuggestionIndex;
+        const keptFaces = s.keepIndices.map((i) => aiDice[i]).filter(Boolean);
+        const keepText =
+          keptFaces.length === 5
+            ? "Alle 5 behalten"
+            : keptFaces.length === 0
+              ? "Alle neu"
+              : `Behalten: ${keptFaces.join("·")}`;
+        const badge = idx === 0 ? "✨ 1. Empfehlung" : `${idx + 1}. Vorschlag`;
+        return `
+          <button type="button" class="ai-suggestion-card ${isSel ? "is-selected" : ""}" data-suggestion-idx="${idx}">
+            <div class="ai-suggestion-top">
+              <span class="ai-suggestion-title">
+                <span class="ai-rec-pill">${badge}</span>
+                <span>${escapeHtml(s.targetHint)}</span>
+              </span>
+              <span class="ai-suggestion-keep">${keepText}</span>
+            </div>
+            <span class="ai-suggestion-reason">${escapeHtml(s.reason)}</span>
+          </button>
+        `;
+      })
+      .join("");
   }
 
   function renderAiKeepChips() {
@@ -1501,25 +1752,42 @@
         : `${keptCount} behalten → ${nextRollNum}. Wurf`;
   }
 
-  function renderAiEntryOptions(openOptions, recommendedId) {
+  function renderAiEntryOptions(openOptions, suggestions) {
+    const recRankMap = new Map();
+    suggestions.forEach((s, idx) => {
+      if (!recRankMap.has(s.recommendedCategoryId)) {
+        recRankMap.set(s.recommendedCategoryId, { rank: idx + 1, reason: s.reason });
+      }
+    });
+
     const sorted = [...openOptions].sort((a, b) => {
-      if (a.cat.id === recommendedId) return -1;
-      if (b.cat.id === recommendedId) return 1;
+      const aRec = recRankMap.get(a.cat.id);
+      const bRec = recRankMap.get(b.cat.id);
+      if (aRec && bRec) return aRec.rank - bRec.rank;
+      if (aRec) return -1;
+      if (bRec) return 1;
+      if (a.cat.id === "chance" && b.cat.id !== "chance") return 1;
+      if (b.cat.id === "chance" && a.cat.id !== "chance") return -1;
       return b.score - a.score;
     });
 
     aiEntryOptions.innerHTML = sorted
       .map(({ cat, score }) => {
-        const isRec = cat.id === recommendedId;
+        const rec = recRankMap.get(cat.id);
+        const isTop = rec && rec.rank === 1;
         const scoreText = score === 0 ? "0 (Streichen)" : `${score} Pkt.`;
+        const pill = rec
+          ? `<span class="ai-rec-pill">${rec.rank === 1 ? "✨ 1. Empfehlung" : `${rec.rank}. Vorschlag`}</span>`
+          : "";
+        const subText = rec ? rec.reason : cat.sub;
         return `
-          <button type="button" class="ai-entry-btn ${isRec ? "is-recommended" : ""}" data-entry-cat-id="${cat.id}" data-entry-score="${score}">
+          <button type="button" class="ai-entry-btn ${isTop ? "is-recommended" : ""}" data-entry-cat-id="${cat.id}" data-entry-score="${score}">
             <div class="ai-entry-left">
               <span class="ai-entry-title">
                 <span>${cat.label}</span>
-                ${isRec ? `<span class="ai-rec-pill">✨ Empfehlung</span>` : ""}
+                ${pill}
               </span>
-              <span class="ai-entry-sub">${cat.sub}</span>
+              <span class="ai-entry-sub">${escapeHtml(subText)}</span>
             </div>
             <span class="ai-entry-score ${score === 0 ? "is-zero" : ""}">${scoreText}</span>
           </button>
@@ -1545,23 +1813,21 @@
     aiAdviceLoading.classList.add("hidden");
     aiAdviceContent.classList.remove("hidden");
 
+    currentAiSuggestions = advice.suggestions || [];
+    selectedSuggestionIndex = 0;
+
     aiSourceBadge.textContent = advice.source;
-    aiTargetHint.textContent = advice.targetHint;
-    aiAdviceReason.textContent = advice.reason;
+    aiTargetHint.textContent = `${currentAiSuggestions.length} Vorschläge`;
 
     const showEntry = aiRoll === 3 || aiForceEntry;
     if (showEntry) {
       aiKeepSection.classList.add("hidden");
       aiEntrySection.classList.remove("hidden");
-      renderAiEntryOptions(openOptions, advice.recommendedCategoryId);
+      renderAiEntryOptions(openOptions, currentAiSuggestions);
     } else {
       aiEntrySection.classList.add("hidden");
       aiKeepSection.classList.remove("hidden");
-      aiKeepMask = [false, false, false, false, false];
-      advice.keepIndices.forEach((idx) => {
-        if (idx >= 0 && idx < 5) aiKeepMask[idx] = true;
-      });
-      renderAiKeepChips();
+      applySuggestionKeep(0);
     }
   }
 
@@ -1571,6 +1837,15 @@
   document.getElementById("btn-cancel-ai").addEventListener("click", closeAiModal);
   aiModal.addEventListener("click", (e) => {
     if (e.target === aiModal) closeAiModal();
+  });
+
+  aiSuggestionsList.addEventListener("click", (e) => {
+    const card = e.target.closest(".ai-suggestion-card");
+    if (!card) return;
+    const idx = Number(card.dataset.suggestionIdx);
+    if (!Number.isNaN(idx)) {
+      applySuggestionKeep(idx);
+    }
   });
 
   document.getElementById("btn-ai-settings").addEventListener("click", () => {
