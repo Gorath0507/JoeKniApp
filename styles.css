@@ -1444,3 +1444,34 @@ td.is-active-col .score-cell-btn:hover {
 .ai-entry-score.is-zero {
   color: var(--ink-muted);
 }
+
+/* Footer & Impressum */
+.app-footer {
+  margin-top: 18px;
+  padding: 10px 4px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.impressum-body {
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+  line-height: 1.55;
+}
+
+.impressum-body p {
+  margin: 0 0 12px;
+}
+
+.impressum-body p:last-child {
+  margin-bottom: 0;
+}
+
+.impressum-body strong {
+  color: var(--ink-primary);
+}

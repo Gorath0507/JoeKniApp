@@ -1728,6 +1728,21 @@
     render();
   });
 
+  // Impressum Modal
+  const impressumModal = document.getElementById("impressum-modal");
+  function openImpressumModal() {
+    impressumModal.classList.remove("hidden");
+  }
+  function closeImpressumModal() {
+    impressumModal.classList.add("hidden");
+  }
+  document.getElementById("btn-open-impressum").addEventListener("click", openImpressumModal);
+  document.getElementById("btn-close-impressum").addEventListener("click", closeImpressumModal);
+  document.getElementById("btn-ok-impressum").addEventListener("click", closeImpressumModal);
+  impressumModal.addEventListener("click", (e) => {
+    if (e.target === impressumModal) closeImpressumModal();
+  });
+
   // Escape key closes open modals
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
@@ -1735,6 +1750,7 @@
       if (!playersModal.classList.contains("hidden")) closePlayersModal();
       if (!setupModal.classList.contains("hidden") && setupAllowCancel) closeSetupModal();
       if (!aiModal.classList.contains("hidden")) closeAiModal();
+      if (!impressumModal.classList.contains("hidden")) closeImpressumModal();
     }
   });
 

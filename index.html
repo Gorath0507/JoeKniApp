@@ -88,6 +88,11 @@
         </div>
       </section>
     </main>
+
+    <footer class="app-footer">
+      <span>JoesWürfelBlock · Privates Hobby-Projekt</span>
+      <button type="button" id="btn-open-impressum" class="text-btn">Impressum &amp; Hinweise</button>
+    </footer>
   </div>
 
   <!-- Score Entry Modal -->
@@ -352,6 +357,37 @@
       <div class="modal-footer">
         <div class="modal-footer-right">
           <button type="button" id="btn-cancel-ai" class="btn btn-ghost">Schließen</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Impressum Modal -->
+  <div id="impressum-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="impressum-modal-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="impressum-modal-title">Impressum &amp; Hinweise</h2>
+          <p class="modal-desc">Angaben gemäß § 5 DDG (privates, nicht-kommerzielles Projekt)</p>
+        </div>
+        <button type="button" id="btn-close-impressum" class="icon-btn" aria-label="Schließen">✕</button>
+      </div>
+
+      <div class="impressum-body">
+        <p><strong>Verantwortlich für den Inhalt:</strong><br />
+          [Vor- und Nachname]<br />
+          [Straße und Hausnummer]<br />
+          [PLZ Ort]<br />
+          E-Mail: [deine-email@beispiel.de]
+        </p>
+        <p><strong>Hinweis zu Spielständen &amp; Datenschutz:</strong><br />
+          Alle Spielstände, Spielernamen und ein optional eingegebener Gemini API-Key werden ausschließlich lokal im Browser (<code>localStorage</code>) gespeichert. Es findet kein Tracking statt. Nur bei aktiver Nutzung des KI-Beraters mit eigenem API-Key werden die aktuellen Würfeldaten direkt an die Google Gemini API übermittelt.
+        </p>
+      </div>
+
+      <div class="modal-footer">
+        <div class="modal-footer-right">
+          <button type="button" id="btn-ok-impressum" class="btn btn-primary">Schließen</button>
         </div>
       </div>
     </div>
