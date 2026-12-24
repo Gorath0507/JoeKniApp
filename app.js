@@ -1200,13 +1200,16 @@
       }
 
       const filtered = allModels
-        .filter(
-          (m) =>
-            typeof m.name === "string" &&
-            Array.isArray(m.supportedGenerationMethods) &&
-            m.supportedGenerationMethods.includes("generateContent") &&
-            m.name.toLowerCase().includes("gemini")
-        )
+        .filter((m) => {
+          if (typeof m.name !== "string") return false;
+          if (!Array.isArray(m.supportedGenerationMethods) || !m.supportedGenerationMethods.includes("generateContent")) {
+            return false;
+          }
+          const lower = m.name.toLowerCase();
+          if (!lower.includes("gemini")) return false;
+          if (/(tts|image|audio|robotics|live|computer-use|embedding)/.test(lower)) return false;
+          return true;
+        })
         .map((m) => ({
           id: m.name.replace(/^models\//, ""),
           label: m.displayName || m.name.replace(/^models\//, "")
@@ -1657,11 +1660,19 @@
         throw new Error(`HTTP ${resp.status}`);
       }
       const data = await resp.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-      const parsed = JSON.parse(text);
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const cleanedText = rawText
+        .trim()
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/i, "");
+      const parsed = JSON.parse(cleanedText);
 
       const validOpenIds = new Set(openOptions.map((o) => o.cat.id));
-      const rawSuggestions = Array.isArray(parsed.suggestions) ? parsed.suggestions : [];
+      const rawSuggestions = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.suggestions)
+          ? parsed.suggestions
+          : [];
       const suggestions = rawSuggestions.slice(0, 3).map((s) => ({
         keepIndices: Array.isArray(s.keepIndices)
           ? s.keepIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < 5)
@@ -2037,8 +2048,11 @@
 
   // Register Service Worker for PWA installability & offline support
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {
-      // Ignore registration errors on file:// or unsupported contexts
-    });
+    navigator.serviceWorker
+      .register("./sw.js")
+      .then((reg) => reg.update())
+      .catch(() => {
+        // Ignore registration errors on file:// or unsupported contexts
+      });
   }
 })();

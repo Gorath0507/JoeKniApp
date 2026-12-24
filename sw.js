@@ -1,4 +1,4 @@
-const CACHE_NAME = "joeswuerfelblock-v1";
+const CACHE_NAME = "joeswuerfelblock-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -11,7 +11,7 @@ const ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS.map((u) => new Request(u, { cache: "no-cache" }))))
   );
   self.skipWaiting();
 });
@@ -30,10 +30,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first so GitHub Pages updates are picked up immediately when online,
-  // with cache fallback for offline play.
+  // Network-first with no-cache so installed PWA always receives latest updates
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-cache" })
       .then((response) => {
         if (response && response.ok) {
           const copy = response.clone();
