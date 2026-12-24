@@ -20,8 +20,10 @@
     { id: "small_straight", section: "lower", label: "Kleine Straße", sub: "30 Punkte (4 in Folge)", pip: "KS", fixedScore: 30 },
     { id: "large_straight", section: "lower", label: "Große Straße", sub: "40 Punkte (5 in Folge)", pip: "GS", fixedScore: 40 },
     { id: "kniffel", section: "lower", label: "5 Gleiche", sub: "50 Punkte (alle Würfel gleich)", pip: "5×", fixedScore: 50 },
+    { id: "extra_kniffel", section: "lower", optional: true, label: "Zusatz-5-Gleiche", sub: "Je +50 Punkte (weitere 5 Gleiche)", pip: "+50" },
     { id: "chance", section: "lower", label: "Chance", sub: "Alle Augen zählen", pip: "?" }
   ];
+  const STANDARD_CATEGORIES = CATEGORIES.filter((c) => !c.optional);
 
   // Pip coordinates on a 36x36 viewBox
   const PIP_POSITIONS = {
@@ -191,7 +193,7 @@
     for (const cat of CATEGORIES) {
       const val = player.scores[cat.id];
       if (typeof val === "number") {
-        filledCount++;
+        if (!cat.optional) filledCount++;
         if (cat.section === "upper") {
           upperSum += val;
           upperDiffSum += val - cat.targetFace * 3;
@@ -315,6 +317,15 @@
           message: ok ? "5 Gleiche! 50 Punkte" : "Keine 5 Gleichen (wird mit 0 gestrichen)"
         };
       }
+      case "extra_kniffel": {
+        const ok = maxCount === 5;
+        return {
+          score: ok ? 50 : 0,
+          valid: ok,
+          complete: true,
+          message: ok ? "Zusatz-5-Gleiche! +50 Punkte" : "Keine 5 Gleichen (0 Punkte)"
+        };
+      }
       case "chance": {
         return {
           score: sum,
@@ -336,7 +347,7 @@
     const totalsList = columns.map(getPlayerTotals);
     const maxScore = Math.max(...totalsList.map((t) => t.grandTotal));
     const anyScorePositive = maxScore > 0;
-    const allFinished = totalsList.every((t) => t.filledCount === CATEGORIES.length);
+    const allFinished = totalsList.every((t) => t.filledCount === STANDARD_CATEGORIES.length);
 
     // Status strip
     const activeCol = columns[activeColIdx];
@@ -348,12 +359,12 @@
     activePlayerNameEl.textContent = isSingle
       ? `${state.players[0].name} · ${activeCol.name}`
       : activeCol.name;
-    const currentRound = Math.min(CATEGORIES.length, activeTotals.filledCount + 1);
+    const currentRound = Math.min(STANDARD_CATEGORIES.length, activeTotals.filledCount + 1);
     roundBadgeEl.textContent = allFinished
       ? isSingle
         ? "Alle 6 Spiele beendet"
         : "Beendet"
-      : `Runde ${currentRound} / ${CATEGORIES.length}`;
+      : `Runde ${currentRound} / ${STANDARD_CATEGORIES.length}`;
     playerCountBadgeEl.textContent = String(state.players.length);
 
     // Winner banner
@@ -644,6 +655,8 @@
     if (cat.section === "upper") {
       const n = cat.targetFace;
       presets = [0, n, 2 * n, 3 * n, 4 * n, 5 * n];
+    } else if (cat.id === "extra_kniffel") {
+      presets = [50, 100, 150, 200, 250, 0];
     } else if (typeof cat.fixedScore === "number") {
       presets = [cat.fixedScore, 0];
     } else {
@@ -670,7 +683,7 @@
     } else {
       const raw = directSumInput.value.trim();
       const num = Number(raw);
-      const valid = raw !== "" && Number.isInteger(num) && num >= 0 && num <= 100;
+      const valid = raw !== "" && Number.isInteger(num) && num >= 0 && num <= 500;
       btnSaveScore.disabled = !valid;
     }
   }
@@ -694,8 +707,8 @@
       } else {
         const raw = directSumInput.value.trim();
         const num = Number(raw);
-        if (raw === "" || !Number.isInteger(num) || num < 0 || num > 100) {
-          sumValidationHint.textContent = "Bitte eine gültige ganze Zahl (0–100) eingeben.";
+        if (raw === "" || !Number.isInteger(num) || num < 0 || num > 500) {
+          sumValidationHint.textContent = "Bitte eine gültige ganze Zahl (0–500) eingeben.";
           sumValidationHint.classList.add("is-error");
           return;
         }
@@ -704,30 +717,34 @@
       }
     }
 
+    const catObj = CATEGORIES.find((c) => c.id === catId);
+    const isOptional = Boolean(catObj && catObj.optional);
     const wasEmpty = typeof col.scores[catId] !== "number";
     col.scores[catId] = finalScore;
     col.diceUsed[catId] = usedDice || [];
 
-    if (state.gameMode === "single") {
-      state.activeGameIndex = colIndex;
-      const colTotals = getPlayerTotals(col);
-      if (colTotals.filledCount === CATEGORIES.length) {
-        for (let offset = 1; offset <= columns.length; offset++) {
-          const nextIdx = (colIndex + offset) % columns.length;
-          if (getPlayerTotals(columns[nextIdx]).filledCount < CATEGORIES.length) {
-            state.activeGameIndex = nextIdx;
-            break;
+    if (!isOptional) {
+      if (state.gameMode === "single") {
+        state.activeGameIndex = colIndex;
+        const colTotals = getPlayerTotals(col);
+        if (colTotals.filledCount === STANDARD_CATEGORIES.length) {
+          for (let offset = 1; offset <= columns.length; offset++) {
+            const nextIdx = (colIndex + offset) % columns.length;
+            if (getPlayerTotals(columns[nextIdx]).filledCount < STANDARD_CATEGORIES.length) {
+              state.activeGameIndex = nextIdx;
+              break;
+            }
           }
         }
-      }
-    } else if (wasEmpty && colIndex === state.activePlayerIndex && state.players.length > 1) {
-      // Advance turn to next player if we just filled an empty cell for the active player
-      for (let offset = 1; offset <= state.players.length; offset++) {
-        const nextIdx = (state.activePlayerIndex + offset) % state.players.length;
-        const nextTotals = getPlayerTotals(state.players[nextIdx]);
-        if (nextTotals.filledCount < CATEGORIES.length) {
-          state.activePlayerIndex = nextIdx;
-          break;
+      } else if (wasEmpty && colIndex === state.activePlayerIndex && state.players.length > 1) {
+        // Advance turn to next player if we just filled an empty cell for the active player
+        for (let offset = 1; offset <= state.players.length; offset++) {
+          const nextIdx = (state.activePlayerIndex + offset) % state.players.length;
+          const nextTotals = getPlayerTotals(state.players[nextIdx]);
+          if (nextTotals.filledCount < STANDARD_CATEGORIES.length) {
+            state.activePlayerIndex = nextIdx;
+            break;
+          }
         }
       }
     }
@@ -1253,8 +1270,8 @@
   function openAiModal() {
     const columns = getColumns();
     let colIdx = getActiveColumnIndex();
-    if (getPlayerTotals(columns[colIdx]).filledCount === CATEGORIES.length) {
-      const nextOpen = columns.findIndex((c) => getPlayerTotals(c).filledCount < CATEGORIES.length);
+    if (getPlayerTotals(columns[colIdx]).filledCount === STANDARD_CATEGORIES.length) {
+      const nextOpen = columns.findIndex((c) => getPlayerTotals(c).filledCount < STANDARD_CATEGORIES.length);
       if (nextOpen === -1) {
         window.alert("Alle Felder sind bereits ausgefüllt!");
         return;
@@ -1325,7 +1342,7 @@
   }
 
   function getOpenCategoriesWithScores(col, dice) {
-    return CATEGORIES.filter((cat) => typeof col.scores[cat.id] !== "number").map((cat) => {
+    return STANDARD_CATEGORIES.filter((cat) => typeof col.scores[cat.id] !== "number").map((cat) => {
       const res = calculateScoreFromDice(cat.id, dice);
       return {
         cat,
@@ -1990,10 +2007,10 @@
 
     if (state.gameMode === "single") {
       state.activeGameIndex = aiTargetColIndex;
-      if (getPlayerTotals(col).filledCount === CATEGORIES.length) {
+      if (getPlayerTotals(col).filledCount === STANDARD_CATEGORIES.length) {
         for (let offset = 1; offset <= columns.length; offset++) {
           const nextIdx = (aiTargetColIndex + offset) % columns.length;
-          if (getPlayerTotals(columns[nextIdx]).filledCount < CATEGORIES.length) {
+          if (getPlayerTotals(columns[nextIdx]).filledCount < STANDARD_CATEGORIES.length) {
             state.activeGameIndex = nextIdx;
             break;
           }
@@ -2002,7 +2019,7 @@
     } else if (aiTargetColIndex === state.activePlayerIndex && state.players.length > 1) {
       for (let offset = 1; offset <= state.players.length; offset++) {
         const nextIdx = (state.activePlayerIndex + offset) % state.players.length;
-        if (getPlayerTotals(state.players[nextIdx]).filledCount < CATEGORIES.length) {
+        if (getPlayerTotals(state.players[nextIdx]).filledCount < STANDARD_CATEGORIES.length) {
           state.activePlayerIndex = nextIdx;
           break;
         }
