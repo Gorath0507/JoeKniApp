@@ -19,7 +19,7 @@
     { id: "full_house", section: "lower", label: "Full House", sub: "25 Punkte", pip: "FH", fixedScore: 25 },
     { id: "small_straight", section: "lower", label: "Kleine Straße", sub: "30 Punkte (4 in Folge)", pip: "KS", fixedScore: 30 },
     { id: "large_straight", section: "lower", label: "Große Straße", sub: "40 Punkte (5 in Folge)", pip: "GS", fixedScore: 40 },
-    { id: "kniffel", section: "lower", label: "Kniffel", sub: "50 Punkte (5 Gleiche)", pip: "★", fixedScore: 50 },
+    { id: "kniffel", section: "lower", label: "5 Gleiche", sub: "50 Punkte (alle Würfel gleich)", pip: "5×", fixedScore: 50 },
     { id: "chance", section: "lower", label: "Chance", sub: "Alle Augen zählen", pip: "?" }
   ];
 
@@ -312,7 +312,7 @@
           score: ok ? 50 : 0,
           valid: ok,
           complete: true,
-          message: ok ? "KNIFFEL! 50 Punkte" : "Kein Kniffel (wird mit 0 gestrichen)"
+          message: ok ? "5 Gleiche! 50 Punkte" : "Keine 5 Gleichen (wird mit 0 gestrichen)"
         };
       }
       case "chance": {
