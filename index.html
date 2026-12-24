@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kniffel-Block — Digitaler Spielblock für echte Würfel</title>
+  <meta name="description" content="Digitaler Kniffel-Spielblock für bis zu 5 Spieler mit echten Würfeln. Ergebnisse per Würfel-Auswahl oder direkter Summe erfassen." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f6b47'/%3E%3Ccircle cx='10' cy='10' r='2.5' fill='%23fff'/%3E%3Ccircle cx='22' cy='10' r='2.5' fill='%23fff'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23fff'/%3E%3Ccircle cx='10' cy='22' r='2.5' fill='%23fff'/%3E%3Ccircle cx='22' cy='22' r='2.5' fill='%23fff'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-die" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28">
+            <rect x="2" y="2" width="28" height="28" rx="6" fill="currentColor" opacity="0.14" stroke="currentColor" stroke-width="2" />
+            <circle cx="10" cy="10" r="2.3" fill="currentColor" />
+            <circle cx="22" cy="10" r="2.3" fill="currentColor" />
+            <circle cx="16" cy="16" r="2.3" fill="currentColor" />
+            <circle cx="10" cy="22" r="2.3" fill="currentColor" />
+            <circle cx="22" cy="22" r="2.3" fill="currentColor" />
+          </svg>
+        </div>
+        <div>
+          <h1>Kniffel-Block</h1>
+          <p class="subtitle">Spielblock für echte Würfel · bis zu 5 Spieler</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="btn-manage-players" class="btn btn-secondary">
+          <span class="btn-icon" aria-hidden="true">👥</span>
+          <span>Spieler (<span id="player-count-badge">2</span>/5)</span>
+        </button>
+        <button type="button" id="btn-new-game" class="btn btn-ghost">
+          <span class="btn-icon" aria-hidden="true">↺</span>
+          <span>Neues Spiel</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Turn & Progress Strip -->
+      <section class="status-strip" aria-label="Spielstatus">
+        <div class="turn-indicator" id="turn-indicator">
+          <span class="turn-dot" aria-hidden="true"></span>
+          <span class="turn-label">Am Zug:</span>
+          <strong id="active-player-name">Spieler 1</strong>
+          <span class="round-badge" id="round-badge">Runde 1 / 13</span>
+        </div>
+        <div class="input-hint">
+          <span>Feld antippen, um <strong>Würfel</strong> oder <strong>Summe</strong> einzutragen</span>
+        </div>
+      </section>
+
+      <!-- Game Finished Banner (hidden until all cells filled) -->
+      <section id="winner-banner" class="winner-banner hidden" aria-live="polite">
+        <div class="winner-banner-inner">
+          <div class="winner-trophy" aria-hidden="true">🏆</div>
+          <div class="winner-details">
+            <h2>Spiel beendet!</h2>
+            <p id="winner-summary">Ergebnis steht fest.</p>
+          </div>
+          <button type="button" id="btn-play-again" class="btn btn-primary">Neue Runde starten</button>
+        </div>
+        <ol id="ranking-list" class="ranking-list"></ol>
+      </section>
+
+      <!-- Scorecard Table -->
+      <section class="scorecard-wrapper" aria-label="Kniffel Spielblock">
+        <div class="scorecard-scroll">
+          <table class="scorecard" id="scorecard-table">
+            <thead id="scorecard-head">
+              <!-- Rendered dynamically -->
+            </thead>
+            <tbody id="scorecard-body">
+              <!-- Rendered dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Score Entry Modal -->
+  <div id="score-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-player-tag" id="modal-player-tag">Spieler 1</span>
+          <h2 id="modal-title">Kategorie</h2>
+          <p class="modal-desc" id="modal-desc">Beschreibung</p>
+        </div>
+        <button type="button" id="btn-close-modal" class="icon-btn" aria-label="Schließen">✕</button>
+      </div>
+
+      <!-- Mode Switcher: Würfel anklicken vs. Summe eingeben -->
+      <div class="mode-tabs" role="tablist" aria-label="Eingabemodus">
+        <button type="button" role="tab" id="tab-dice" class="mode-tab active" aria-selected="true" data-mode="dice">
+          🎲 Würfel anklicken
+        </button>
+        <button type="button" role="tab" id="tab-sum" class="mode-tab" aria-selected="false" data-mode="sum">
+          🔢 Summe eingeben
+        </button>
+      </div>
+
+      <!-- Panel A: Dice Picker -->
+      <div id="panel-dice" class="mode-panel">
+        <div class="dice-slots-header">
+          <span>Deine 5 echten Würfel (<span id="dice-filled-count">0</span>/5):</span>
+          <button type="button" id="btn-clear-dice" class="text-btn">Zurücksetzen</button>
+        </div>
+
+        <div class="selected-dice-row" id="selected-dice-row" aria-label="Ausgewählte Würfel">
+          <!-- 5 slots rendered dynamically -->
+        </div>
+
+        <div class="dice-picker-label">Augenzahl antippen zum Hinzufügen:</div>
+        <div class="dice-palette" id="dice-palette">
+          <!-- 1..6 die buttons rendered dynamically -->
+        </div>
+
+        <div class="calculated-preview" id="dice-preview">
+          <div class="preview-left">
+            <span class="preview-label">Berechnetes Ergebnis:</span>
+            <span class="preview-hint" id="dice-preview-hint">5 Würfel wählen</span>
+          </div>
+          <div class="preview-score" id="dice-preview-score">–</div>
+        </div>
+      </div>
+
+      <!-- Panel B: Direct Sum Input -->
+      <div id="panel-sum" class="mode-panel hidden">
+        <div id="quick-presets-container" class="quick-presets-container">
+          <div class="presets-label">Schnellauswahl:</div>
+          <div class="quick-presets" id="quick-presets">
+            <!-- Quick buttons rendered per category -->
+          </div>
+        </div>
+
+        <div class="sum-input-group">
+          <label for="direct-sum-input">Oder Punktzahl direkt eingeben:</label>
+          <div class="sum-input-row">
+            <input
+              type="number"
+              id="direct-sum-input"
+              min="0"
+              max="100"
+              inputmode="numeric"
+              placeholder="0"
+            />
+            <button type="button" id="btn-scratch-zero" class="btn btn-outline-danger">Streichen (0)</button>
+          </div>
+          <p class="sum-validation-hint" id="sum-validation-hint"></p>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" id="btn-clear-cell" class="btn btn-ghost-danger hidden">Feld leeren</button>
+        <div class="modal-footer-right">
+          <button type="button" id="btn-cancel-modal" class="btn btn-ghost">Abbrechen</button>
+          <button type="button" id="btn-save-score" class="btn btn-primary">Übernehmen</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Player Management Modal -->
+  <div id="players-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="players-modal-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="players-modal-title">Spieler verwalten</h2>
+          <p class="modal-desc">1 bis 5 Spieler anlegen oder umbenennen</p>
+        </div>
+        <button type="button" id="btn-close-players" class="icon-btn" aria-label="Schließen">✕</button>
+      </div>
+
+      <div class="players-list" id="players-list">
+        <!-- Player rows rendered dynamically -->
+      </div>
+
+      <button type="button" id="btn-add-player" class="btn btn-secondary btn-full">
+        + Spieler hinzufügen
+      </button>
+
+      <div class="modal-footer">
+        <div class="modal-footer-right">
+          <button type="button" id="btn-save-players" class="btn btn-primary">Fertig</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Mode Setup Modal (1 Player vs Multiple Players) -->
+  <div id="setup-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="setup-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-player-tag">Neues Spiel</span>
+          <h2 id="setup-modal-title">Spielmodus wählen</h2>
+          <p class="modal-desc">Blatt für einen Spieler oder Erfassung mehrerer Spieler (bis zu 5)</p>
+        </div>
+        <button type="button" id="btn-close-setup" class="icon-btn hidden" aria-label="Schließen">✕</button>
+      </div>
+
+      <div class="setup-mode-grid" role="radiogroup" aria-label="Spielmodus">
+        <button type="button" id="setup-opt-single" class="setup-mode-card active" data-setup-mode="single" aria-pressed="true">
+          <span class="setup-mode-icon" aria-hidden="true">👤</span>
+          <strong>1 Spieler</strong>
+          <span>6 Spiele nebeneinander auf einem Blatt</span>
+        </button>
+        <button type="button" id="setup-opt-multi" class="setup-mode-card" data-setup-mode="multi" aria-pressed="false">
+          <span class="setup-mode-icon" aria-hidden="true">👥</span>
+          <strong>Mehrere Spieler</strong>
+          <span>2 bis 5 Spieler am Tisch</span>
+        </button>
+      </div>
+
+      <div id="setup-multi-count-wrap" class="setup-count-wrap hidden">
+        <span class="presets-label">Anzahl der Spieler:</span>
+        <div class="setup-count-row" id="setup-count-row">
+          <button type="button" class="setup-count-btn active" data-count="2">2</button>
+          <button type="button" class="setup-count-btn" data-count="3">3</button>
+          <button type="button" class="setup-count-btn" data-count="4">4</button>
+          <button type="button" class="setup-count-btn" data-count="5">5</button>
+        </div>
+      </div>
+
+      <div class="setup-players-inputs" id="setup-players-inputs">
+        <!-- Player name inputs rendered dynamically -->
+      </div>
+
+      <div class="modal-footer">
+        <div class="modal-footer-right">
+          <button type="button" id="btn-cancel-setup" class="btn btn-ghost hidden">Abbrechen</button>
+          <button type="button" id="btn-start-setup" class="btn btn-primary">Spiel starten</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

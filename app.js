@@ -1,0 +1,1095 @@
+(() => {
+  const STORAGE_KEY = "joekniapp_state_v1";
+  const MAX_PLAYERS = 5;
+  const MIN_PLAYERS = 1;
+  const SINGLE_GAME_COUNT = 6;
+  const BONUS_THRESHOLD = 63;
+  const BONUS_POINTS = 35;
+
+  const CATEGORIES = [
+    { id: "ones", section: "upper", label: "Einser", sub: "Nur Einser · Soll: 3 (3×)", pip: "1", targetFace: 1 },
+    { id: "twos", section: "upper", label: "Zweier", sub: "Nur Zweier · Soll: 6 (3×)", pip: "2", targetFace: 2 },
+    { id: "threes", section: "upper", label: "Dreier", sub: "Nur Dreier · Soll: 9 (3×)", pip: "3", targetFace: 3 },
+    { id: "fours", section: "upper", label: "Vierer", sub: "Nur Vierer · Soll: 12 (3×)", pip: "4", targetFace: 4 },
+    { id: "fives", section: "upper", label: "Fünfer", sub: "Nur Fünfer · Soll: 15 (3×)", pip: "5", targetFace: 5 },
+    { id: "sixes", section: "upper", label: "Sechser", sub: "Nur Sechser · Soll: 18 (3×)", pip: "6", targetFace: 6 },
+
+    { id: "three_kind", section: "lower", label: "Dreierpasch", sub: "Alle Augen zählen", pip: "3×" },
+    { id: "four_kind", section: "lower", label: "Viererpasch", sub: "Alle Augen zählen", pip: "4×" },
+    { id: "full_house", section: "lower", label: "Full House", sub: "25 Punkte", pip: "FH", fixedScore: 25 },
+    { id: "small_straight", section: "lower", label: "Kleine Straße", sub: "30 Punkte (4 in Folge)", pip: "KS", fixedScore: 30 },
+    { id: "large_straight", section: "lower", label: "Große Straße", sub: "40 Punkte (5 in Folge)", pip: "GS", fixedScore: 40 },
+    { id: "kniffel", section: "lower", label: "Kniffel", sub: "50 Punkte (5 Gleiche)", pip: "★", fixedScore: 50 },
+    { id: "chance", section: "lower", label: "Chance", sub: "Alle Augen zählen", pip: "?" }
+  ];
+
+  // Pip coordinates on a 36x36 viewBox
+  const PIP_POSITIONS = {
+    1: [[18, 18]],
+    2: [[10, 10], [26, 26]],
+    3: [[10, 10], [18, 18], [26, 26]],
+    4: [[10, 10], [26, 10], [10, 26], [26, 26]],
+    5: [[10, 10], [26, 10], [18, 18], [10, 26], [26, 26]],
+    6: [[10, 9], [26, 9], [10, 18], [26, 18], [10, 27], [26, 27]]
+  };
+
+  function createDieSVG(face) {
+    const pips = PIP_POSITIONS[face] || [];
+    const circles = pips
+      .map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="3.1" fill="#1c2420" />`)
+      .join("");
+    return `<svg class="die-svg" viewBox="0 0 36 36" aria-hidden="true">${circles}</svg>`;
+  }
+
+  function createSingleGames() {
+    const games = [];
+    for (let i = 1; i <= SINGLE_GAME_COUNT; i++) {
+      games.push({ id: `g${i}`, name: `Spiel ${i}`, scores: {}, diceUsed: {} });
+    }
+    return games;
+  }
+
+  function createDefaultState() {
+    return {
+      gameMode: "single", // "single" | "multi"
+      players: [
+        { id: "p1", name: "Spieler 1", scores: {}, diceUsed: {} }
+      ],
+      singleGames: createSingleGames(),
+      activePlayerIndex: 0,
+      activeGameIndex: 0,
+      lastInputMode: "dice",
+      gameStarted: false
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return createDefaultState();
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed.players) || parsed.players.length < MIN_PLAYERS) {
+        return createDefaultState();
+      }
+      parsed.players = parsed.players.slice(0, MAX_PLAYERS).map((p, idx) => ({
+        id: p.id || `p${idx + 1}`,
+        name: typeof p.name === "string" && p.name.trim() ? p.name.trim() : `Spieler ${idx + 1}`,
+        scores: p.scores && typeof p.scores === "object" ? p.scores : {},
+        diceUsed: p.diceUsed && typeof p.diceUsed === "object" ? p.diceUsed : {}
+      }));
+      if (parsed.gameMode !== "single" && parsed.gameMode !== "multi") {
+        parsed.gameMode = parsed.players.length === 1 ? "single" : "multi";
+      }
+      if (!Array.isArray(parsed.singleGames) || parsed.singleGames.length !== SINGLE_GAME_COUNT) {
+        parsed.singleGames = createSingleGames();
+      } else {
+        parsed.singleGames = parsed.singleGames.map((g, idx) => ({
+          id: g.id || `g${idx + 1}`,
+          name: typeof g.name === "string" && g.name.trim() ? g.name.trim() : `Spiel ${idx + 1}`,
+          scores: g.scores && typeof g.scores === "object" ? g.scores : {},
+          diceUsed: g.diceUsed && typeof g.diceUsed === "object" ? g.diceUsed : {}
+        }));
+      }
+      if (
+        typeof parsed.activePlayerIndex !== "number" ||
+        parsed.activePlayerIndex < 0 ||
+        parsed.activePlayerIndex >= parsed.players.length
+      ) {
+        parsed.activePlayerIndex = 0;
+      }
+      if (
+        typeof parsed.activeGameIndex !== "number" ||
+        parsed.activeGameIndex < 0 ||
+        parsed.activeGameIndex >= SINGLE_GAME_COUNT
+      ) {
+        parsed.activeGameIndex = 0;
+      }
+      if (typeof parsed.gameStarted !== "boolean") {
+        parsed.gameStarted =
+          parsed.players.some((p) => Object.keys(p.scores).length > 0) ||
+          parsed.singleGames.some((g) => Object.keys(g.scores).length > 0);
+      }
+      return parsed;
+    } catch {
+      return createDefaultState();
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  let state = loadState();
+
+  function getColumns() {
+    return state.gameMode === "single" ? state.singleGames : state.players;
+  }
+
+  function getActiveColumnIndex() {
+    return state.gameMode === "single" ? state.activeGameIndex : state.activePlayerIndex;
+  }
+
+  // Modal state
+  let editingTarget = null; // { playerIndex, catId }
+  let modalMode = state.lastInputMode || "dice";
+  let selectedDice = [];
+
+  // DOM Elements
+  const scorecardHead = document.getElementById("scorecard-head");
+  const scorecardBody = document.getElementById("scorecard-body");
+  const activePlayerNameEl = document.getElementById("active-player-name");
+  const roundBadgeEl = document.getElementById("round-badge");
+  const playerCountBadgeEl = document.getElementById("player-count-badge");
+  const winnerBanner = document.getElementById("winner-banner");
+  const winnerSummary = document.getElementById("winner-summary");
+  const rankingList = document.getElementById("ranking-list");
+
+  // Score modal elements
+  const scoreModal = document.getElementById("score-modal");
+  const modalPlayerTag = document.getElementById("modal-player-tag");
+  const modalTitle = document.getElementById("modal-title");
+  const modalDesc = document.getElementById("modal-desc");
+  const tabDice = document.getElementById("tab-dice");
+  const tabSum = document.getElementById("tab-sum");
+  const panelDice = document.getElementById("panel-dice");
+  const panelSum = document.getElementById("panel-sum");
+  const selectedDiceRow = document.getElementById("selected-dice-row");
+  const dicePalette = document.getElementById("dice-palette");
+  const diceFilledCount = document.getElementById("dice-filled-count");
+  const dicePreviewHint = document.getElementById("dice-preview-hint");
+  const dicePreviewScore = document.getElementById("dice-preview-score");
+  const quickPresetsContainer = document.getElementById("quick-presets-container");
+  const quickPresets = document.getElementById("quick-presets");
+  const directSumInput = document.getElementById("direct-sum-input");
+  const sumValidationHint = document.getElementById("sum-validation-hint");
+  const btnClearCell = document.getElementById("btn-clear-cell");
+  const btnSaveScore = document.getElementById("btn-save-score");
+
+  // Players modal elements
+  const playersModal = document.getElementById("players-modal");
+  const playersListEl = document.getElementById("players-list");
+  const btnAddPlayer = document.getElementById("btn-add-player");
+
+  // Calculations
+  function formatDiff(diff) {
+    if (diff > 0) return { text: `+${diff}`, cls: "diff-pos" };
+    if (diff < 0) return { text: `${diff}`, cls: "diff-neg" };
+    return { text: "±0", cls: "diff-zero" };
+  }
+
+  function getPlayerTotals(player) {
+    let upperSum = 0;
+    let upperDiffSum = 0;
+    let upperFilledCount = 0;
+    let lowerSum = 0;
+    let filledCount = 0;
+
+    for (const cat of CATEGORIES) {
+      const val = player.scores[cat.id];
+      if (typeof val === "number") {
+        filledCount++;
+        if (cat.section === "upper") {
+          upperSum += val;
+          upperDiffSum += val - cat.targetFace * 3;
+          upperFilledCount++;
+        } else {
+          lowerSum += val;
+        }
+      }
+    }
+
+    const bonus = upperSum >= BONUS_THRESHOLD ? BONUS_POINTS : 0;
+    const upperTotal = upperSum + bonus;
+    const grandTotal = upperTotal + lowerSum;
+
+    return {
+      upperSum,
+      upperDiffSum,
+      upperFilledCount,
+      bonus,
+      upperTotal,
+      lowerSum,
+      grandTotal,
+      filledCount,
+      remainingToBonus: Math.max(0, BONUS_THRESHOLD - upperSum)
+    };
+  }
+
+  function calculateScoreFromDice(catId, dice) {
+    const counts = [0, 0, 0, 0, 0, 0, 0];
+    let sum = 0;
+    for (const d of dice) {
+      counts[d]++;
+      sum += d;
+    }
+
+    const cat = CATEGORIES.find((c) => c.id === catId);
+    if (!cat) return { score: 0, valid: false, complete: false, message: "" };
+
+    if (cat.section === "upper") {
+      const score = counts[cat.targetFace] * cat.targetFace;
+      return {
+        score,
+        valid: true,
+        complete: dice.length > 0,
+        message: dice.length === 0 ? "Würfel auswählen" : `${counts[cat.targetFace]}× ${cat.targetFace}er = ${score} Punkte`
+      };
+    }
+
+    if (dice.length < 5) {
+      return {
+        score: null,
+        valid: false,
+        complete: false,
+        message: `Noch ${5 - dice.length} Würfel wählen`
+      };
+    }
+
+    const maxCount = Math.max(...counts.slice(1));
+    const uniqueFaces = counts.slice(1).filter((c) => c > 0).length;
+
+    switch (catId) {
+      case "three_kind": {
+        const ok = maxCount >= 3;
+        return {
+          score: ok ? sum : 0,
+          valid: ok,
+          complete: true,
+          message: ok ? `Gültig! Summe aller Würfel: ${sum}` : "Kein Dreierpasch (wird mit 0 gestrichen)"
+        };
+      }
+      case "four_kind": {
+        const ok = maxCount >= 4;
+        return {
+          score: ok ? sum : 0,
+          valid: ok,
+          complete: true,
+          message: ok ? `Gültig! Summe aller Würfel: ${sum}` : "Kein Viererpasch (wird mit 0 gestrichen)"
+        };
+      }
+      case "full_house": {
+        const has3 = counts.includes(3);
+        const has2 = counts.includes(2);
+        const ok = (has3 && has2) || maxCount === 5;
+        return {
+          score: ok ? 25 : 0,
+          valid: ok,
+          complete: true,
+          message: ok ? "Gültiges Full House: 25 Punkte" : "Kein Full House (wird mit 0 gestrichen)"
+        };
+      }
+      case "small_straight": {
+        const hasSeq =
+          (counts[1] && counts[2] && counts[3] && counts[4]) ||
+          (counts[2] && counts[3] && counts[4] && counts[5]) ||
+          (counts[3] && counts[4] && counts[5] && counts[6]);
+        return {
+          score: hasSeq ? 30 : 0,
+          valid: Boolean(hasSeq),
+          complete: true,
+          message: hasSeq ? "Gültige Kleine Straße: 30 Punkte" : "Keine Kleine Straße (wird mit 0 gestrichen)"
+        };
+      }
+      case "large_straight": {
+        const ok =
+          uniqueFaces === 5 &&
+          ((counts[1] && counts[2] && counts[3] && counts[4] && counts[5]) ||
+            (counts[2] && counts[3] && counts[4] && counts[5] && counts[6]));
+        return {
+          score: ok ? 40 : 0,
+          valid: Boolean(ok),
+          complete: true,
+          message: ok ? "Gültige Große Straße: 40 Punkte" : "Keine Große Straße (wird mit 0 gestrichen)"
+        };
+      }
+      case "kniffel": {
+        const ok = maxCount === 5;
+        return {
+          score: ok ? 50 : 0,
+          valid: ok,
+          complete: true,
+          message: ok ? "KNIFFEL! 50 Punkte" : "Kein Kniffel (wird mit 0 gestrichen)"
+        };
+      }
+      case "chance": {
+        return {
+          score: sum,
+          valid: true,
+          complete: true,
+          message: `Summe aller 5 Würfel: ${sum}`
+        };
+      }
+      default:
+        return { score: 0, valid: false, complete: false, message: "" };
+    }
+  }
+
+  // Rendering
+  function render() {
+    const columns = getColumns();
+    const activeColIdx = getActiveColumnIndex();
+    const isSingle = state.gameMode === "single";
+    const totalsList = columns.map(getPlayerTotals);
+    const maxScore = Math.max(...totalsList.map((t) => t.grandTotal));
+    const anyScorePositive = maxScore > 0;
+    const allFinished = totalsList.every((t) => t.filledCount === CATEGORIES.length);
+
+    // Status strip
+    const activeCol = columns[activeColIdx];
+    const activeTotals = totalsList[activeColIdx];
+    const turnLabelEl = document.querySelector(".turn-label");
+    if (turnLabelEl) {
+      turnLabelEl.textContent = isSingle ? "Einzelblatt:" : "Am Zug:";
+    }
+    activePlayerNameEl.textContent = isSingle
+      ? `${state.players[0].name} · ${activeCol.name}`
+      : activeCol.name;
+    const currentRound = Math.min(CATEGORIES.length, activeTotals.filledCount + 1);
+    roundBadgeEl.textContent = allFinished
+      ? isSingle
+        ? "Alle 6 Spiele beendet"
+        : "Beendet"
+      : `Runde ${currentRound} / ${CATEGORIES.length}`;
+    playerCountBadgeEl.textContent = String(state.players.length);
+
+    // Winner banner
+    if (allFinished) {
+      winnerBanner.classList.remove("hidden");
+      const ranked = columns
+        .map((c, idx) => ({ name: c.name, total: totalsList[idx].grandTotal }))
+        .sort((a, b) => b.total - a.total);
+      const topScore = ranked[0].total;
+      const winners = ranked.filter((r) => r.total === topScore).map((r) => r.name);
+      if (isSingle) {
+        winnerSummary.textContent = `Alle 6 Spiele beendet! Bestes Ergebnis: ${winners.join(" & ")} mit ${topScore} Punkten.`;
+      } else {
+        winnerSummary.textContent =
+          winners.length === 1
+            ? `${winners[0]} gewinnt mit ${topScore} Punkten!`
+            : `Unentschieden zwischen ${winners.join(" & ")} mit ${topScore} Punkten!`;
+      }
+      rankingList.innerHTML = ranked
+        .map((r) => `<li><strong>${escapeHtml(r.name)}</strong>: ${r.total} Pkt.</li>`)
+        .join("");
+    } else {
+      winnerBanner.classList.add("hidden");
+    }
+
+    // Table Header
+    const headerTitle = isSingle ? "Dieses Spiel auswählen" : "Als aktiven Spieler wählen";
+    const headerCells = columns
+      .map((col, idx) => {
+        const isActive = idx === activeColIdx;
+        const isLeader = anyScorePositive && totalsList[idx].grandTotal === maxScore;
+        const classes = ["col-player", isActive ? "is-active" : "", isLeader ? "is-leader" : ""]
+          .filter(Boolean)
+          .join(" ");
+        return `
+          <th class="${classes}" data-player-index="${idx}" title="${headerTitle}">
+            <div class="player-header-inner">
+              <span class="player-name">${escapeHtml(col.name)}</span>
+              <span class="player-total-mini">${totalsList[idx].grandTotal} Pkt.</span>
+            </div>
+          </th>
+        `;
+      })
+      .join("");
+
+    scorecardHead.innerHTML = `
+      <tr>
+        <th class="col-category">Kategorie</th>
+        ${headerCells}
+      </tr>
+    `;
+
+    // Table Body
+    const rows = [];
+    rows.push(
+      `<tr class="section-row"><td colspan="${columns.length + 1}">Oberer Teil · Bonus (+35) wenn jede Zahl 3× getroffen wird (63)</td></tr>`
+    );
+
+    for (const cat of CATEGORIES.filter((c) => c.section === "upper")) {
+      rows.push(renderCategoryRow(cat));
+    }
+
+    // Upper summary rows
+    rows.push(
+      renderSummaryRow("Zwischensumme oben", (t) => `${t.upperSum}`),
+      renderSummaryRow("Differenz zum Soll (je 3×)", (t) => {
+        if (t.upperFilledCount === 0) return `–`;
+        const d = formatDiff(t.upperDiffSum);
+        return `<span class="diff-summary ${d.cls}">${d.text}</span>`;
+      }),
+      renderSummaryRow("Bonus (+35 ab 63 / je 3×)", (t) => {
+        if (t.bonus > 0) {
+          return `<span class="bonus-achieved">+35 ✓</span>`;
+        }
+        return `0 <span class="bonus-progress">(noch ${t.remainingToBonus})</span>`;
+      }),
+      renderSummaryRow("Gesamt oberer Teil", (t) => `${t.upperTotal}`)
+    );
+
+    rows.push(`<tr class="section-row"><td colspan="${columns.length + 1}">Unterer Teil</td></tr>`);
+
+    for (const cat of CATEGORIES.filter((c) => c.section === "lower")) {
+      rows.push(renderCategoryRow(cat));
+    }
+
+    rows.push(renderSummaryRow("Gesamt unterer Teil", (t) => `${t.lowerSum}`));
+
+    // Grand Total
+    const grandCells = totalsList
+      .map((t) => `<td><div class="summary-val">${t.grandTotal}</div></td>`)
+      .join("");
+    rows.push(`
+      <tr class="grand-total-row">
+        <td class="col-category">Endsumme</td>
+        ${grandCells}
+      </tr>
+    `);
+
+    scorecardBody.innerHTML = rows.join("");
+  }
+
+  function renderCategoryRow(cat) {
+    const columns = getColumns();
+    const activeColIdx = getActiveColumnIndex();
+    const cells = columns
+      .map((col, colIdx) => {
+        const val = col.scores[cat.id];
+        const dice = col.diceUsed?.[cat.id];
+        const isActiveCol = colIdx === activeColIdx;
+        const hasVal = typeof val === "number";
+        const isScratched = hasVal && val === 0;
+        const btnClasses = [
+          "score-cell-btn",
+          !hasVal ? "is-empty" : "",
+          isScratched ? "is-scratched" : ""
+        ]
+          .filter(Boolean)
+          .join(" ");
+
+        let diffBadge = "";
+        if (hasVal && cat.section === "upper") {
+          const d = formatDiff(val - cat.targetFace * 3);
+          diffBadge = `<span class="score-diff ${d.cls}" title="Differenz zum Soll (${cat.targetFace * 3})">${d.text}</span>`;
+        }
+
+        const diceNote =
+          hasVal && Array.isArray(dice) && dice.length > 0
+            ? `<span class="score-dice-mini">${dice.join("·")}</span>`
+            : "";
+
+        return `
+          <td class="${isActiveCol ? "is-active-col" : ""}">
+            <button
+              type="button"
+              class="${btnClasses}"
+              data-player-index="${colIdx}"
+              data-cat-id="${cat.id}"
+              aria-label="${escapeHtml(col.name)} – ${cat.label}: ${hasVal ? val : "leer"}"
+            >
+              ${hasVal ? `<span class="score-main-row"><span class="score-val">${val}</span>${diffBadge}</span>${diceNote}` : ""}
+            </button>
+          </td>
+        `;
+      })
+      .join("");
+
+    return `
+      <tr>
+        <td class="col-category">
+          <div class="cat-title">
+            <span class="cat-pip">${cat.pip}</span>
+            <div>
+              <span>${cat.label}</span>
+              <span class="cat-sub">${cat.sub}</span>
+            </div>
+          </div>
+        </td>
+        ${cells}
+      </tr>
+    `;
+  }
+
+  function renderSummaryRow(label, formatter) {
+    const totalsList = getColumns().map(getPlayerTotals);
+    const cells = totalsList
+      .map((t) => `<td><div class="summary-val">${formatter(t)}</div></td>`)
+      .join("");
+    return `
+      <tr class="summary-row">
+        <td class="col-category">${label}</td>
+        ${cells}
+      </tr>
+    `;
+  }
+
+  // Score Modal Logic
+  function openScoreModal(colIndex, catId) {
+    const col = getColumns()[colIndex];
+    const cat = CATEGORIES.find((c) => c.id === catId);
+    if (!col || !cat) return;
+
+    editingTarget = { playerIndex: colIndex, catId };
+    const existingVal = col.scores[catId];
+    const existingDice = col.diceUsed?.[catId];
+
+    modalPlayerTag.textContent =
+      state.gameMode === "single" ? `${state.players[0].name} · ${col.name}` : col.name;
+    modalTitle.textContent = cat.label;
+    modalDesc.textContent = cat.sub;
+
+    selectedDice = Array.isArray(existingDice) ? [...existingDice] : [];
+    directSumInput.value = typeof existingVal === "number" ? String(existingVal) : "";
+    sumValidationHint.textContent = "";
+    sumValidationHint.classList.remove("is-error");
+
+    if (typeof existingVal === "number") {
+      btnClearCell.classList.remove("hidden");
+    } else {
+      btnClearCell.classList.add("hidden");
+    }
+
+    // Build quick presets for direct sum tab
+    renderQuickPresets(cat);
+
+    // Choose initial tab
+    if (typeof existingVal === "number" && (!existingDice || existingDice.length === 0)) {
+      setModalMode("sum");
+    } else {
+      setModalMode(state.lastInputMode || "dice");
+    }
+
+    renderDicePanel();
+    scoreModal.classList.remove("hidden");
+  }
+
+  function closeScoreModal() {
+    scoreModal.classList.add("hidden");
+    editingTarget = null;
+  }
+
+  function setModalMode(mode) {
+    modalMode = mode;
+    state.lastInputMode = mode;
+    saveState();
+
+    const isDice = mode === "dice";
+    tabDice.classList.toggle("active", isDice);
+    tabDice.setAttribute("aria-selected", String(isDice));
+    tabSum.classList.toggle("active", !isDice);
+    tabSum.setAttribute("aria-selected", String(!isDice));
+
+    panelDice.classList.toggle("hidden", !isDice);
+    panelSum.classList.toggle("hidden", isDice);
+
+    if (!isDice) {
+      setTimeout(() => directSumInput.focus(), 40);
+    }
+    updateSaveButtonState();
+  }
+
+  function renderDicePanel() {
+    diceFilledCount.textContent = String(selectedDice.length);
+
+    // 5 slots
+    const slotHtml = [];
+    for (let i = 0; i < 5; i++) {
+      const face = selectedDice[i];
+      if (face) {
+        slotHtml.push(
+          `<button type="button" class="die-slot filled" data-slot-index="${i}" title="Würfel entfernen">${createDieSVG(face)}</button>`
+        );
+      } else {
+        slotHtml.push(
+          `<div class="die-slot" aria-hidden="true"><span class="die-slot-empty-num">${i + 1}</span></div>`
+        );
+      }
+    }
+    selectedDiceRow.innerHTML = slotHtml.join("");
+
+    // 1..6 palette
+    const isFull = selectedDice.length >= 5;
+    const paletteHtml = [];
+    for (let face = 1; face <= 6; face++) {
+      paletteHtml.push(
+        `<button type="button" class="die-pick-btn" data-face="${face}" ${isFull ? "disabled" : ""} aria-label="Würfel ${face} hinzufügen">${createDieSVG(face)}</button>`
+      );
+    }
+    dicePalette.innerHTML = paletteHtml.join("");
+
+    // Preview
+    if (editingTarget) {
+      const res = calculateScoreFromDice(editingTarget.catId, selectedDice);
+      dicePreviewHint.textContent = res.message;
+      if (res.score === null) {
+        dicePreviewScore.textContent = "–";
+        dicePreviewScore.classList.add("is-zero");
+      } else {
+        dicePreviewScore.textContent = String(res.score);
+        dicePreviewScore.classList.toggle("is-zero", res.score === 0);
+      }
+    }
+
+    updateSaveButtonState();
+  }
+
+  function renderQuickPresets(cat) {
+    let presets = [];
+    if (cat.section === "upper") {
+      const n = cat.targetFace;
+      presets = [0, n, 2 * n, 3 * n, 4 * n, 5 * n];
+    } else if (typeof cat.fixedScore === "number") {
+      presets = [cat.fixedScore, 0];
+    } else {
+      // three_kind, four_kind, chance
+      presets = [10, 15, 18, 20, 22, 25, 28, 30];
+    }
+
+    quickPresetsContainer.classList.toggle("hidden", presets.length === 0);
+    const currentVal = directSumInput.value !== "" ? Number(directSumInput.value) : null;
+
+    quickPresets.innerHTML = presets
+      .map((val) => {
+        const selected = currentVal === val ? "selected" : "";
+        return `<button type="button" class="preset-btn ${selected}" data-preset-val="${val}">${val}</button>`;
+      })
+      .join("");
+  }
+
+  function updateSaveButtonState() {
+    if (!editingTarget) return;
+    if (modalMode === "dice") {
+      const res = calculateScoreFromDice(editingTarget.catId, selectedDice);
+      btnSaveScore.disabled = !res.complete;
+    } else {
+      const raw = directSumInput.value.trim();
+      const num = Number(raw);
+      const valid = raw !== "" && Number.isInteger(num) && num >= 0 && num <= 100;
+      btnSaveScore.disabled = !valid;
+    }
+  }
+
+  function saveCurrentScore(overrideScore = null, overrideDice = null) {
+    if (!editingTarget) return;
+    const { playerIndex: colIndex, catId } = editingTarget;
+    const columns = getColumns();
+    const col = columns[colIndex];
+    if (!col) return;
+
+    let finalScore = overrideScore;
+    let usedDice = overrideDice;
+
+    if (finalScore === null) {
+      if (modalMode === "dice") {
+        const res = calculateScoreFromDice(catId, selectedDice);
+        if (!res.complete || res.score === null) return;
+        finalScore = res.score;
+        usedDice = [...selectedDice].sort((a, b) => a - b);
+      } else {
+        const raw = directSumInput.value.trim();
+        const num = Number(raw);
+        if (raw === "" || !Number.isInteger(num) || num < 0 || num > 100) {
+          sumValidationHint.textContent = "Bitte eine gültige ganze Zahl (0–100) eingeben.";
+          sumValidationHint.classList.add("is-error");
+          return;
+        }
+        finalScore = num;
+        usedDice = [];
+      }
+    }
+
+    const wasEmpty = typeof col.scores[catId] !== "number";
+    col.scores[catId] = finalScore;
+    col.diceUsed[catId] = usedDice || [];
+
+    if (state.gameMode === "single") {
+      state.activeGameIndex = colIndex;
+      const colTotals = getPlayerTotals(col);
+      if (colTotals.filledCount === CATEGORIES.length) {
+        for (let offset = 1; offset <= columns.length; offset++) {
+          const nextIdx = (colIndex + offset) % columns.length;
+          if (getPlayerTotals(columns[nextIdx]).filledCount < CATEGORIES.length) {
+            state.activeGameIndex = nextIdx;
+            break;
+          }
+        }
+      }
+    } else if (wasEmpty && colIndex === state.activePlayerIndex && state.players.length > 1) {
+      // Advance turn to next player if we just filled an empty cell for the active player
+      for (let offset = 1; offset <= state.players.length; offset++) {
+        const nextIdx = (state.activePlayerIndex + offset) % state.players.length;
+        const nextTotals = getPlayerTotals(state.players[nextIdx]);
+        if (nextTotals.filledCount < CATEGORIES.length) {
+          state.activePlayerIndex = nextIdx;
+          break;
+        }
+      }
+    }
+
+    saveState();
+    closeScoreModal();
+    render();
+  }
+
+  function clearCurrentCell() {
+    if (!editingTarget) return;
+    const { playerIndex: colIndex, catId } = editingTarget;
+    const col = getColumns()[colIndex];
+    if (!col) return;
+    delete col.scores[catId];
+    delete col.diceUsed[catId];
+    saveState();
+    closeScoreModal();
+    render();
+  }
+
+  // Player Management Modal
+  function openPlayersModal() {
+    renderPlayersModalList();
+    playersModal.classList.remove("hidden");
+  }
+
+  function closePlayersModal() {
+    playersModal.classList.add("hidden");
+  }
+
+  function renderPlayersModalList() {
+    playersListEl.innerHTML = state.players
+      .map((p, idx) => {
+        const canRemove = state.players.length > MIN_PLAYERS;
+        return `
+          <div class="player-edit-row">
+            <span class="player-num-badge">${idx + 1}</span>
+            <input
+              type="text"
+              maxlength="20"
+              value="${escapeHtml(p.name)}"
+              data-player-input-idx="${idx}"
+              placeholder="Spieler ${idx + 1}"
+            />
+            ${
+              canRemove
+                ? `<button type="button" class="icon-btn" data-remove-player-idx="${idx}" title="Spieler entfernen" aria-label="Spieler entfernen">🗑</button>`
+                : ""
+            }
+          </div>
+        `;
+      })
+      .join("");
+
+    btnAddPlayer.disabled = state.players.length >= MAX_PLAYERS;
+    btnAddPlayer.textContent =
+      state.players.length >= MAX_PLAYERS
+        ? `Maximal ${MAX_PLAYERS} Spieler erreicht`
+        : `+ Spieler hinzufügen (${state.players.length}/${MAX_PLAYERS})`;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // Event Listeners
+  scorecardHead.addEventListener("click", (e) => {
+    const th = e.target.closest("th.col-player");
+    if (!th) return;
+    const idx = Number(th.dataset.playerIndex);
+    const columns = getColumns();
+    if (!Number.isNaN(idx) && idx >= 0 && idx < columns.length) {
+      if (state.gameMode === "single") {
+        state.activeGameIndex = idx;
+      } else {
+        state.activePlayerIndex = idx;
+      }
+      saveState();
+      render();
+    }
+  });
+
+  scorecardBody.addEventListener("click", (e) => {
+    const btn = e.target.closest(".score-cell-btn");
+    if (!btn) return;
+    const playerIndex = Number(btn.dataset.playerIndex);
+    const catId = btn.dataset.catId;
+    openScoreModal(playerIndex, catId);
+  });
+
+  tabDice.addEventListener("click", () => setModalMode("dice"));
+  tabSum.addEventListener("click", () => setModalMode("sum"));
+
+  dicePalette.addEventListener("click", (e) => {
+    const btn = e.target.closest(".die-pick-btn");
+    if (!btn || selectedDice.length >= 5) return;
+    const face = Number(btn.dataset.face);
+    if (face >= 1 && face <= 6) {
+      selectedDice.push(face);
+      renderDicePanel();
+    }
+  });
+
+  selectedDiceRow.addEventListener("click", (e) => {
+    const slot = e.target.closest(".die-slot.filled");
+    if (!slot) return;
+    const idx = Number(slot.dataset.slotIndex);
+    if (!Number.isNaN(idx)) {
+      selectedDice.splice(idx, 1);
+      renderDicePanel();
+    }
+  });
+
+  document.getElementById("btn-clear-dice").addEventListener("click", () => {
+    selectedDice = [];
+    renderDicePanel();
+  });
+
+  quickPresets.addEventListener("click", (e) => {
+    const btn = e.target.closest(".preset-btn");
+    if (!btn) return;
+    directSumInput.value = btn.dataset.presetVal;
+    sumValidationHint.textContent = "";
+    sumValidationHint.classList.remove("is-error");
+    if (editingTarget) {
+      const cat = CATEGORIES.find((c) => c.id === editingTarget.catId);
+      if (cat) renderQuickPresets(cat);
+    }
+    updateSaveButtonState();
+  });
+
+  directSumInput.addEventListener("input", () => {
+    sumValidationHint.textContent = "";
+    sumValidationHint.classList.remove("is-error");
+    if (editingTarget) {
+      const cat = CATEGORIES.find((c) => c.id === editingTarget.catId);
+      if (cat) renderQuickPresets(cat);
+    }
+    updateSaveButtonState();
+  });
+
+  directSumInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !btnSaveScore.disabled) {
+      saveCurrentScore();
+    }
+  });
+
+  document.getElementById("btn-scratch-zero").addEventListener("click", () => {
+    saveCurrentScore(0, []);
+  });
+
+  btnSaveScore.addEventListener("click", () => saveCurrentScore());
+  btnClearCell.addEventListener("click", clearCurrentCell);
+  document.getElementById("btn-close-modal").addEventListener("click", closeScoreModal);
+  document.getElementById("btn-cancel-modal").addEventListener("click", closeScoreModal);
+
+  scoreModal.addEventListener("click", (e) => {
+    if (e.target === scoreModal) closeScoreModal();
+  });
+
+  // Players Modal Listeners
+  document.getElementById("btn-manage-players").addEventListener("click", openPlayersModal);
+  document.getElementById("btn-close-players").addEventListener("click", closePlayersModal);
+  document.getElementById("btn-save-players").addEventListener("click", closePlayersModal);
+  playersModal.addEventListener("click", (e) => {
+    if (e.target === playersModal) closePlayersModal();
+  });
+
+  playersListEl.addEventListener("input", (e) => {
+    const input = e.target.closest("input[data-player-input-idx]");
+    if (!input) return;
+    const idx = Number(input.dataset.playerInputIdx);
+    if (state.players[idx]) {
+      state.players[idx].name = input.value.trim() || `Spieler ${idx + 1}`;
+      saveState();
+      render();
+    }
+  });
+
+  playersListEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-remove-player-idx]");
+    if (!btn || state.players.length <= MIN_PLAYERS) return;
+    const idx = Number(btn.dataset.removePlayerIdx);
+    state.players.splice(idx, 1);
+    if (state.activePlayerIndex >= state.players.length) {
+      state.activePlayerIndex = 0;
+    }
+    state.gameMode = state.players.length === 1 ? "single" : "multi";
+    saveState();
+    renderPlayersModalList();
+    render();
+  });
+
+  btnAddPlayer.addEventListener("click", () => {
+    if (state.players.length >= MAX_PLAYERS) return;
+    const nextNum = state.players.length + 1;
+    state.players.push({
+      id: `p${Date.now()}`,
+      name: `Spieler ${nextNum}`,
+      scores: {},
+      diceUsed: {}
+    });
+    state.gameMode = state.players.length === 1 ? "single" : "multi";
+    saveState();
+    renderPlayersModalList();
+    render();
+  });
+
+  // Setup Modal (1 Player vs Multiple Players)
+  const setupModal = document.getElementById("setup-modal");
+  const setupOptSingle = document.getElementById("setup-opt-single");
+  const setupOptMulti = document.getElementById("setup-opt-multi");
+  const setupMultiCountWrap = document.getElementById("setup-multi-count-wrap");
+  const setupCountRow = document.getElementById("setup-count-row");
+  const setupPlayersInputs = document.getElementById("setup-players-inputs");
+  const btnCloseSetup = document.getElementById("btn-close-setup");
+  const btnCancelSetup = document.getElementById("btn-cancel-setup");
+  const btnStartSetup = document.getElementById("btn-start-setup");
+
+  let setupMode = "single"; // "single" | "multi"
+  let setupMultiCount = 2;
+  let setupAllowCancel = false;
+  let setupNames = ["Spieler 1", "Spieler 2", "Spieler 3", "Spieler 4", "Spieler 5"];
+
+  function openSetupModal(allowCancel) {
+    setupAllowCancel = allowCancel;
+    setupMode = state.gameMode === "multi" ? "multi" : "single";
+    setupMultiCount = state.players.length > 1 ? state.players.length : 2;
+    state.players.forEach((p, idx) => {
+      if (p.name && p.name.trim()) setupNames[idx] = p.name.trim();
+    });
+
+    btnCloseSetup.classList.toggle("hidden", !allowCancel);
+    btnCancelSetup.classList.toggle("hidden", !allowCancel);
+    renderSetupModal();
+    setupModal.classList.remove("hidden");
+  }
+
+  function closeSetupModal() {
+    if (!setupAllowCancel) return;
+    setupModal.classList.add("hidden");
+  }
+
+  function renderSetupModal() {
+    const isSingle = setupMode === "single";
+    setupOptSingle.classList.toggle("active", isSingle);
+    setupOptSingle.setAttribute("aria-pressed", String(isSingle));
+    setupOptMulti.classList.toggle("active", !isSingle);
+    setupOptMulti.setAttribute("aria-pressed", String(!isSingle));
+
+    setupMultiCountWrap.classList.toggle("hidden", isSingle);
+
+    const countButtons = setupCountRow.querySelectorAll(".setup-count-btn");
+    countButtons.forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.count) === setupMultiCount);
+    });
+
+    const targetCount = isSingle ? 1 : setupMultiCount;
+    const rowsHtml = [];
+    for (let i = 0; i < targetCount; i++) {
+      const placeholder = isSingle ? "Dein Name (optional)" : `Spieler ${i + 1}`;
+      const val = setupNames[i] || `Spieler ${i + 1}`;
+      rowsHtml.push(`
+        <div class="player-edit-row">
+          <span class="player-num-badge">${i + 1}</span>
+          <input
+            type="text"
+            maxlength="20"
+            value="${escapeHtml(val)}"
+            data-setup-name-idx="${i}"
+            placeholder="${placeholder}"
+          />
+        </div>
+      `);
+    }
+    setupPlayersInputs.innerHTML = rowsHtml.join("");
+    btnStartSetup.textContent = isSingle ? "Einzelblatt starten" : `Spiel starten (${targetCount} Spieler)`;
+  }
+
+  setupOptSingle.addEventListener("click", () => {
+    setupMode = "single";
+    renderSetupModal();
+  });
+
+  setupOptMulti.addEventListener("click", () => {
+    setupMode = "multi";
+    renderSetupModal();
+  });
+
+  setupCountRow.addEventListener("click", (e) => {
+    const btn = e.target.closest(".setup-count-btn");
+    if (!btn) return;
+    setupMultiCount = Number(btn.dataset.count);
+    renderSetupModal();
+  });
+
+  setupPlayersInputs.addEventListener("input", (e) => {
+    const input = e.target.closest("input[data-setup-name-idx]");
+    if (!input) return;
+    const idx = Number(input.dataset.setupNameIdx);
+    setupNames[idx] = input.value;
+  });
+
+  btnStartSetup.addEventListener("click", () => {
+    const isSingle = setupMode === "single";
+    const targetCount = isSingle ? 1 : setupMultiCount;
+    const newPlayers = [];
+    for (let i = 0; i < targetCount; i++) {
+      const rawName = (setupNames[i] || "").trim();
+      newPlayers.push({
+        id: `p${i + 1}_${Date.now()}`,
+        name: rawName || `Spieler ${i + 1}`,
+        scores: {},
+        diceUsed: {}
+      });
+    }
+    state.gameMode = isSingle ? "single" : "multi";
+    state.players = newPlayers;
+    state.singleGames = createSingleGames();
+    state.activePlayerIndex = 0;
+    state.activeGameIndex = 0;
+    state.gameStarted = true;
+    saveState();
+    setupModal.classList.add("hidden");
+    render();
+  });
+
+  btnCloseSetup.addEventListener("click", closeSetupModal);
+  btnCancelSetup.addEventListener("click", closeSetupModal);
+  setupModal.addEventListener("click", (e) => {
+    if (e.target === setupModal && setupAllowCancel) closeSetupModal();
+  });
+
+  // New Game
+  function startNewGame() {
+    const hasAnyScores = getColumns().some((c) => Object.keys(c.scores).length > 0);
+    if (hasAnyScores && !window.confirm("Alle aktuellen Punkte löschen und ein neues Spiel starten?")) {
+      return;
+    }
+    openSetupModal(true);
+  }
+
+  document.getElementById("btn-new-game").addEventListener("click", startNewGame);
+  document.getElementById("btn-play-again").addEventListener("click", startNewGame);
+
+  // Escape key closes open modals
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!scoreModal.classList.contains("hidden")) closeScoreModal();
+      if (!playersModal.classList.contains("hidden")) closePlayersModal();
+      if (!setupModal.classList.contains("hidden") && setupAllowCancel) closeSetupModal();
+    }
+  });
+
+  // Initial render
+  render();
+  if (!state.gameStarted) {
+    openSetupModal(false);
+  }
+})();
